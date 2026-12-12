@@ -1,4 +1,5 @@
 "use client"
+import { customToast, TOAST_IDS } from "@/components/toast";
 import { db } from "@/lib/firebase";
 import { addDoc, collection, doc, getDocs, onSnapshot, updateDoc, writeBatch } from "firebase/firestore";
 import React, { createContext,useContext } from "react";
@@ -312,6 +313,13 @@ export function RTCContextProvider({children}:{
 
         fetchIceServers().then((servers) => {
             if (startToken !== negotiationCounterRef.current) return;
+
+            if (servers === FALLBACK_ICE_SERVERS) {
+                customToast.warning("Relay server unavailable. Connecting may fail on some networks.", {
+                    toastId: TOAST_IDS.TURN,
+                    autoClose: 5000,
+                });
+            }
 
             iceServers = servers;
 

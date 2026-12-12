@@ -14,6 +14,7 @@ export const TOAST_IDS = {
     CAPTURE: "capture-notification",
     RETAKE: "retake-notification",
     TRANSFER: "transfer-notification",
+    TURN: "turn-notification",
 }
 
 export const customToast = {

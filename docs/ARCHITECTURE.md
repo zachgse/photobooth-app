@@ -40,7 +40,7 @@ Once a seat is claimed, `room-content.tsx` copies the role into `RTCContextProvi
 Signaling goes through the room document in Firestore. Media goes peer to peer when possible, and through Cloudflare's TURN relay when a direct path fails.
 
 1. `react-webcam` calls `handleUserMedia` once the camera is ready, which stores the stream. An effect then calls `start(roomId, role, stream)` and calls `stop()` on unmount.
-2. `start` fetches `/api/turn` once and uses the result for every peer connection in that session. If the fetch fails or returns no servers, it falls back to Google STUN only. Signaling starts after the fetch, and is skipped if `stop()` or a newer `start` ran in the meantime.
+2. `start` fetches `/api/turn` once and uses the result for every peer connection in that session. If the fetch fails or returns no servers, it falls back to Google STUN only and shows a warning toast that connecting may fail on some networks. The server logs `TURN CONFIG ERROR` or `TURN CREDENTIALS ERROR` with the cause. Signaling starts after the fetch, and is skipped if `stop()` or a newer `start` ran in the meantime.
 3. The guest writes a new `guestJoin` id each time it starts, then listens for an `offer` addressed to that id.
 4. The host listens to the room. Whenever `guestJoin` is new, it starts a negotiation: a fresh peer connection and `sessionId`, an `offer` carrying both ids, and listeners for the matching `answer` and `answerCandidates`.
 5. The guest answers each offer with a new `sessionId` on a fresh peer connection, and listens for `offerCandidates` of that session.
