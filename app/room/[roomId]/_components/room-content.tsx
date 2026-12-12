@@ -35,7 +35,8 @@ interface ClockSync {
     guest: boolean;
 }
 
-const PHOTO_TIME = 4000;
+const PHOTO_TIME = 3000;
+const FLASH_TIME = 600;
 const CONFIRM_TIMEOUT = 5000;
 const CAPTURE_PRUNE_AGE = 10 * 60 * 1000;
 
@@ -63,6 +64,8 @@ export default function RoomContent({ roomId }: RoomContentProps) {
     const [isMuted,setIsMuted] = React.useState<boolean>(false);
     const [time, setTime] = React.useState<number | null>(null);
     const [loading, setLoading] = React.useState(false);
+    const [flash, setFlash] = React.useState(false);
+    const flashTimeout = React.useRef<ReturnType<typeof setTimeout> | null>(null);
     const [images, setImages] = React.useState<CapturedPair[]>(() => {
         if (typeof window === "undefined") return [];
 
@@ -287,6 +290,10 @@ export default function RoomContent({ roomId }: RoomContentProps) {
         const video = videoRef.current;
         const localPic = webcamRef.current?.getScreenshot();
         const remotePic = captureScreenshot(video);
+
+        if (flashTimeout.current) clearTimeout(flashTimeout.current);
+        setFlash(true);
+        flashTimeout.current = setTimeout(() => setFlash(false), FLASH_TIME);
 
         if (!localPic || !remotePic) {
             if (failedCaptureIds.current.has(captureId) || okCaptureIds.current.has(captureId)) return;
@@ -580,6 +587,12 @@ export default function RoomContent({ roomId }: RoomContentProps) {
     }, [roomId, addPending, applyCaptureResult]);
 
     React.useEffect(() => {
+        return () => {
+            if (flashTimeout.current) clearTimeout(flashTimeout.current);
+        };
+    }, []);
+
+    React.useEffect(() => {
         const pending = pendingCaptures.current;
 
         return () => {
@@ -681,6 +694,14 @@ export default function RoomContent({ roomId }: RoomContentProps) {
 
                     {/* COUNTDOWN */}
                     {time !== null && <Timer time={time} />}
+                    <div
+                        className={clsx(
+                            "absolute inset-0 flex items-center justify-center bg-white text-black text-7xl bold pointer-events-none transition-opacity",
+                            flash ? "opacity-70 duration-0" : "opacity-0 duration-500"
+                        )}
+                    >
+                        {flash && "Smile! 📸"}
+                    </div>
                 </div>
 
                 {visibleImages.length >= 1 && (
