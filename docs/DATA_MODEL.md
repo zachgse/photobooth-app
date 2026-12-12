@@ -61,16 +61,23 @@ Used for `.info/connected` and `.info/serverTimeOffset`, and for the room seats.
 
 | Path | Value | Written by |
 | --- | --- | --- |
-| `rooms/{roomId}/host` | Client ID of the host tab that holds the seat. Removed by `onDisconnect` or when the host leaves | `helper/useRoomSeat.ts` |
+| `rooms/{roomId}/host` | Client ID of the host tab that holds the seat. Removed by `onDisconnect` or when the host leaves | Set by `app/api/rooms/[roomId]/host/route.ts`, removed by `helper/useRoomSeat.ts` |
 | `rooms/{roomId}/guest` | Client ID of the guest tab that holds the seat. Removed by `onDisconnect` or when the guest leaves | `helper/useRoomSeat.ts` |
 
 ## Security rules
 
 No Firebase rules are in this repository. There is no authentication, so access depends on the rules set in the Firebase console.
 
+The host check depends on these rules. Without them, anyone can still write the host seat or replace `hostTokenHash`.
+
+- Realtime Database: `rooms/$roomId/host` allows `.read` to everyone and `.write` only when `!newData.exists()`. Clients can release the seat, but only the server route can set it. `rooms/$roomId/guest` stays open for reads and writes.
+- Firestore: an update to `rooms/{roomId}` must not change `hostTokenHash`, for example `allow update: if !request.resource.data.diff(resource.data).affectedKeys().hasAny(['hostTokenHash']);`, combined with the access the app already needs.
+
+The Admin SDK in the route bypasses these rules.
+
 ## Environment variables
 
-`lib/firebase.ts` reads these from `.env`, which git ignores. Never print or commit their values.
+`lib/firebase.ts` and `lib/firebase-admin.ts` read these from `.env`, which git ignores. Never print or commit their values.
 
 - `NEXT_PUBLIC_FIREBASE_API_KEY`
 - `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`
@@ -80,3 +87,5 @@ No Firebase rules are in this repository. There is no authentication, so access 
 - `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`
 - `NEXT_PUBLIC_FIREBASE_APP_ID`
 - `NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID`
+- `FIREBASE_ADMIN_CLIENT_EMAIL` (server only, `client_email` of a service account key)
+- `FIREBASE_ADMIN_PRIVATE_KEY` (server only, `private_key` of the same key with its `\n` escapes, in double quotes)

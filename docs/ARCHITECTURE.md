@@ -19,6 +19,8 @@
 | `helper/useRoomSeat.ts` | Claims the given host or guest seat in the Realtime Database, returns the role once claimed, and sends a visitor who finds the seat taken to `/?error=room-full` |
 | `helper/utils.ts` | `generateRoomId` and `captureScreenshot` |
 | `lib/firebase.ts` | Firebase setup. Exports `db` (Firestore, forced long polling) and `rtdb` (Realtime Database) |
+| `lib/firebase-admin.ts` | Server-only Firebase Admin setup from the service account variables. Exports `adminDb` (Firestore) and `adminRtdb` (Realtime Database) |
+| `app/api/rooms/[roomId]/host/route.ts` | `POST { token, clientId }`. Checks the SHA-256 of `token` against `hostTokenHash`, then claims `rooms/{roomId}/host` for `clientId`. Returns 200, 400, 403, 404, 409 or 500 |
 
 `notes.txt`, `notes02.txt`, `notes03-ui adjustments.txt` and `pagebackup.txt` are old planning notes. Nothing imports them.
 
@@ -27,7 +29,7 @@
 1. The host clicks Start. `app/page.tsx` creates `rooms/{roomId}`, stores the SHA-256 hash of a random host token as `hostTokenHash`, saves the token in `localStorage` under `photobooth-host-token-{roomId}` and opens `/room/{roomId}`.
 2. The guest enters the code. The room is checked, the role is set to `guest` and the same page opens.
 3. On mount, `room-content.tsx` decides the role. If the URL has `?host=TOKEN`, it saves the token to `localStorage` and removes the query from the address bar. It then hashes the stored token and compares it with `hostTokenHash` in the room document. A match means `host`. Anything else, including a room without `hostTokenHash`, means `guest`. A host shows a Copy host link button that copies `/room/{roomId}?host=TOKEN`, to open on another browser or device.
-4. Every tab must claim a seat before connecting, and the seat it gets is its role. `useRoomSeat` runs a transaction on `rooms/{roomId}/host` or `rooms/{roomId}/guest` in the Realtime Database. A claim succeeds if the seat is empty or already holds this tab's client ID. A tab tries only the seat for its role. `onDisconnect` frees the seat when the tab closes, and the tab claims it again if it empties while the tab still holds it. A visitor who finds that seat taken is sent to `/?error=room-full`. Nothing that depends on the role, such as `start`, the `clockSync` write or a retake, runs until a seat is claimed.
+4. Every tab must claim a seat before connecting, and the seat it gets is its role. For the guest seat, `useRoomSeat` runs a transaction on `rooms/{roomId}/guest` in the Realtime Database. For the host seat, it posts the host token and client ID to `/api/rooms/{roomId}/host`. The route checks the token on the server and runs the same transaction with the Admin SDK. Clients cannot set the host seat themselves, only remove it. A claim succeeds if the seat is empty or already holds this tab's client ID. A tab tries only the seat for its role. `onDisconnect` frees the seat when the tab closes, and the tab claims it again if it empties while the tab still holds it. A visitor who finds that seat taken is sent to `/?error=room-full`. Nothing that depends on the role, such as `start`, the `clockSync` write or a retake, runs until a seat is claimed.
 
 Once a seat is claimed, `room-content.tsx` copies the role into `RTCContextProvider` state with `setRole`. The role set on the home page is not used to pick a seat.
 

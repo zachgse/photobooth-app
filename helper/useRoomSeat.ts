@@ -18,7 +18,7 @@ const getClientId = (roomId: string) => {
     return created;
 };
 
-export function useRoomSeat(roomId: string, role: SeatRole | null) {
+export function useRoomSeat(roomId: string, role: SeatRole | null, hostToken: string | null) {
     const router = useRouter();
     const [claimedRole, setClaimedRole] = useState<SeatRole | null>(null);
 
@@ -31,6 +31,16 @@ export function useRoomSeat(roomId: string, role: SeatRole | null) {
         let unsubscribe = () => {};
 
         const claim = async (seatRef: DatabaseReference) => {
+            if (role === "host") {
+                const response = await fetch(`/api/rooms/${roomId}/host`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ token: hostToken, clientId }),
+                });
+
+                return response.ok;
+            }
+
             const result = await runTransaction(seatRef, (current) => {
                 if (current === null || current === clientId) return clientId;
                 return undefined;
@@ -90,7 +100,7 @@ export function useRoomSeat(roomId: string, role: SeatRole | null) {
 
             if (held) release(held);
         };
-    }, [roomId, role, router]);
+    }, [roomId, role, hostToken, router]);
 
     return claimedRole;
 }

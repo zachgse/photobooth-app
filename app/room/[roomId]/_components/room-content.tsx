@@ -88,7 +88,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
     const isHydrated = React.useSyncExternalStore(subscribe, () => true, () => false);
     const visibleImages = isHydrated ? images : [];
 
-    const role = useRoomSeat(roomId, desiredRole);
+    const role = useRoomSeat(roomId, desiredRole, hostToken);
     const peerStatus = context?.peerStatus ?? "waiting";
     const start = context?.start;
     const stop = context?.stop;
