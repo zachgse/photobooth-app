@@ -2,14 +2,12 @@
 
 import React from "react"
 import { doc, getDoc, runTransaction } from "firebase/firestore"
-import { generateRoomId, hashToken } from "@/helper/utils"
+import { generateRoomId } from "@/helper/utils"
 import { db } from "@/lib/firebase"
-import { useRTC } from "../context/RTCContext"
 import { useRouter } from "next/navigation"
 import { customToast, TOAST_IDS } from "../components/toast"
 
 export default function Index() {
-    const context = useRTC();
     const router = useRouter();
     const [codeInput,setCodeInput] = React.useState<string>("");
 
@@ -20,8 +18,6 @@ export default function Index() {
                 autoClose: false
             });
             let roomId = "";
-            const hostToken = crypto.randomUUID();
-            const hostTokenHash = await hashToken(hostToken);
 
             for (let attempt = 0; attempt < 5 && !roomId; attempt++) {
                 const candidateId = generateRoomId();
@@ -33,7 +29,6 @@ export default function Index() {
 
                     transaction.set(roomRef, {
                         createdAt: new Date(),
-                        hostTokenHash,
                     });
                     return true;
                 });
@@ -42,9 +37,6 @@ export default function Index() {
             }
 
             if (!roomId) throw new Error("ROOM ID COLLISION");
-
-            localStorage.setItem(`photobooth-host-token-${roomId}`, hostToken);
-            context?.setRole("host");
 
             router.push(`/room/${roomId}`);
 
@@ -76,7 +68,6 @@ export default function Index() {
             toastId: TOAST_IDS.CREATE,
             autoClose: false
         });
-        context?.setRole("guest");
         router.push(`/room/${codeInput}`);
         customToast.dismiss(TOAST_IDS.CREATE);
     }

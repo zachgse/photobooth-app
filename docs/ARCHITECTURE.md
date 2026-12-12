@@ -5,7 +5,7 @@
 | File | Responsibility |
 | --- | --- |
 | `app/layout.tsx` | Root layout. Wraps every page in `RTCContextProvider` and mounts `ToastContainer` |
-| `app/page.tsx` | Home. Creates a room as host, with a new ID if the first one exists, or joins one by code as guest. Shows the `?error=room-not-found` and `?error=room-full` toasts |
+| `app/page.tsx` | Home. Creates a room, with a new ID if the first one exists, or joins one by code. Shows the `?error=room-not-found` and `?error=room-full` toasts |
 | `app/globals.css` | Tailwind import and the tiled page background |
 | `app/room/[roomId]/page.tsx` | Server component. Uppercases the ID, checks the room exists, redirects home if not |
 | `app/room/[roomId]/_components/room-content.tsx` | Client component that runs the session: webcams, capture, retake, mute, previews. Exports `CapturedPair` |
@@ -16,22 +16,21 @@
 | `context/RTCContext.tsx` | Peer connection, offer and answer signaling, ICE candidates, reconnection, remote stream, peer status, user role. Exposes `useRTC` with `start`, `stop`, `peerStatus`, `remoteStream`, `role` and `setRole` |
 | `helper/useServerClock.ts` | Estimates server time from the Realtime Database offset |
 | `helper/useCaptureSync.ts` | Listens for capture, capture-fail and retake events and runs the countdown |
-| `helper/useRoomSeat.ts` | Claims the given host or guest seat in the Realtime Database, returns the role once claimed, and sends a visitor who finds the seat taken to `/?error=room-full` |
+| `helper/useRoomSeat.ts` | Signs in anonymously, claims whichever of the two seats is free in the Realtime Database, returns that seat as the role, and sends a visitor who finds both taken to `/?error=room-full` |
 | `helper/utils.ts` | `generateRoomId` and `captureScreenshot` |
-| `lib/firebase.ts` | Firebase setup. Exports `db` (Firestore, forced long polling) and `rtdb` (Realtime Database) |
-| `lib/firebase-admin.ts` | Server-only Firebase Admin setup from the service account variables. Exports `adminDb` (Firestore) and `adminRtdb` (Realtime Database) |
-| `app/api/rooms/[roomId]/host/route.ts` | `POST { token, clientId }`. Checks the SHA-256 of `token` against `hostTokenHash`, then claims `rooms/{roomId}/host` for `clientId`. Returns 200, 400, 403, 404, 409 or 500 |
+| `lib/firebase.ts` | Firebase setup. Exports `db` (Firestore, forced long polling), `rtdb` (Realtime Database) and `auth` (Firebase Auth, for anonymous sign-in before claiming a seat) |
 
 `notes.txt`, `notes02.txt`, `notes03-ui adjustments.txt` and `pagebackup.txt` are old planning notes. Nothing imports them.
 
 ## Joining a room
 
-1. The host clicks Start. `app/page.tsx` creates `rooms/{roomId}`, stores the SHA-256 hash of a random host token as `hostTokenHash`, saves the token in `localStorage` under `photobooth-host-token-{roomId}` and opens `/room/{roomId}`.
-2. The guest enters the code. The room is checked, the role is set to `guest` and the same page opens.
-3. On mount, `room-content.tsx` decides the role. If the URL has `?host=TOKEN`, it saves the token to `localStorage` and removes the query from the address bar. It then hashes the stored token and compares it with `hostTokenHash` in the room document. A match means `host`. Anything else, including a room without `hostTokenHash`, means `guest`. A host shows a Copy host link button that copies `/room/{roomId}?host=TOKEN`, to open on another browser or device.
-4. Every tab must claim a seat before connecting, and the seat it gets is its role. For the guest seat, `useRoomSeat` runs a transaction on `rooms/{roomId}/guest` in the Realtime Database. For the host seat, it posts the host token and client ID to `/api/rooms/{roomId}/host`. The route checks the token on the server and runs the same transaction with the Admin SDK. Clients cannot set the host seat themselves, only remove it. A claim succeeds if the seat is empty or already holds this tab's client ID. A tab tries only the seat for its role. `onDisconnect` frees the seat when the tab closes, and the tab claims it again if it empties while the tab still holds it. A visitor who finds that seat taken is sent to `/?error=room-full`. Nothing that depends on the role, such as `start`, the `clockSync` write or a retake, runs until a seat is claimed.
+Both people are equal participants. The UI never says host or guest. In the code, the two seats are still called `host` and `guest`. They only decide which tab sends the WebRTC offer (`host`) and which answers (`guest`), and they key `clockSync` and `captures`.
 
-Once a seat is claimed, `room-content.tsx` copies the role into `RTCContextProvider` state with `setRole`. The role set on the home page is not used to pick a seat.
+1. Someone clicks Start. `app/page.tsx` creates `rooms/{roomId}` with `createdAt` and opens `/room/{roomId}`.
+2. The other person enters the code. The room is checked and the same page opens.
+3. Every tab must claim a seat before connecting, and the seat it gets is its role. `useRoomSeat` signs in anonymously with Firebase Auth if the browser has no user yet. It then runs a transaction on the seat in the Realtime Database and writes `{ clientId, uid }`. A claim succeeds if the seat is empty or already holds this tab's client ID. The tab first tries the seat it held last, stored in `sessionStorage` under `photobooth-seat-{roomId}`, and otherwise `host` then `guest`. If both seats are taken, it sends the visitor to `/?error=room-full`. `onDisconnect` frees the seat when the tab closes, and the tab claims it again if it empties while the tab still holds it. Only the signed-in user whose `uid` the seat holds can remove it. Nothing that depends on the role, such as `start`, the `clockSync` write or a retake, runs until a seat is claimed. Once it is, every participant sees the "You have joined the session" toast.
+
+Once a seat is claimed, `room-content.tsx` copies the role into `RTCContextProvider` state with `setRole`.
 
 ## WebRTC connection
 
@@ -50,8 +49,8 @@ Starting a negotiation closes the previous peer connection and unsubscribes its 
 
 - Guest reloads: it keeps its seat through the client ID in `sessionStorage`, writes a new `guestJoin`, and the host negotiates again.
 - Either side reloads: its photos come back from `sessionStorage`, including photos still waiting for an outcome. `useCaptureSync` passes the outcomes already in `captures` from its first snapshot, so a restored photo whose capture is already decided is kept or dropped at once. Restored photos render only after hydration (`isHydrated` from `useSyncExternalStore`), so the first client render matches the server HTML.
-- Host reloads: the stored token makes it host again, and it negotiates with the `guestJoin` already in the room.
-- Host reopens the room in a new tab of the same browser: the token in `localStorage` makes it host. On another browser or device, the host opens the copied host link.
+- Host reloads: it keeps its seat through the client ID in `sessionStorage`, and it negotiates with the `guestJoin` already in the room.
+- A participant leaves and someone else joins: the newcomer takes the free seat, whichever it is.
 - Network drop: when the connection state becomes `failed`, the host negotiates again with the same guest.
 
 `peerStatus` is `waiting` until the first connection, then `connected` or `disconnected`. While disconnected, `remoteStream` is `null`, the remote video shows the waiting placeholder, the capture buttons hide, and `room-content.tsx` shows a warning toast. When the peers connect again, a success toast replaces it.

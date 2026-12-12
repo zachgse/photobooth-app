@@ -7,7 +7,6 @@
 | Field | Shape | Written by | Read by |
 | --- | --- | --- | --- |
 | `createdAt` | `Date` | `app/page.tsx` | Nothing |
-| `hostTokenHash` | SHA-256 hex of the host token | `app/page.tsx` | `room-content.tsx` |
 | `guestJoin` | UUID, new on every guest page load | Guest, `RTCContext.tsx` | Host |
 | `offer` | `{ sdp, type, sessionId, guestJoin }` | Host, `RTCContext.tsx` | Guest |
 | `answer` | `{ sdp, type, sessionId }` | Guest, `RTCContext.tsx` | Host |
@@ -43,17 +42,10 @@ Per tab, keyed by room.
 | Key | Value |
 | --- | --- |
 | `photobooth-client-{roomId}` | UUID that identifies this tab for its room seat |
+| `photobooth-seat-{roomId}` | `host` or `guest`, the seat this tab last claimed. Tried first on the next claim |
 | `photobooth-photos-{roomId}` | JSON array of `CapturedPair`, restored after a reload |
 | `photobooth-saved-at-{roomId}` | Time in milliseconds of the last save of photos or pending photos. Stored data older than 24 hours, or with an invalid value, is not restored. A missing key counts as fresh, and the next save stamps it. When expired, the pending list and this key are removed |
 | `photobooth-pending-{roomId}` | JSON array of `CapturedPair` still waiting for an outcome in `captures`, restored after a reload with a fresh timeout |
-
-## localStorage
-
-Per browser, keyed by room. Never removed.
-
-| Key | Value |
-| --- | --- |
-| `photobooth-host-token-{roomId}` | Host token. Saved when the room is created or a host link is opened |
 
 ## Realtime Database
 
@@ -61,23 +53,20 @@ Used for `.info/connected` and `.info/serverTimeOffset`, and for the room seats.
 
 | Path | Value | Written by |
 | --- | --- | --- |
-| `rooms/{roomId}/host` | Client ID of the host tab that holds the seat. Removed by `onDisconnect` or when the host leaves | Set by `app/api/rooms/[roomId]/host/route.ts`, removed by `helper/useRoomSeat.ts` |
-| `rooms/{roomId}/guest` | Client ID of the guest tab that holds the seat. Removed by `onDisconnect` or when the guest leaves | `helper/useRoomSeat.ts` |
+| `rooms/{roomId}/host` | `{ clientId, uid }`: client ID of the tab in the first seat (the one that sends the WebRTC offer), and the anonymous Firebase Auth `uid` allowed to remove it. Removed by `onDisconnect` or when that tab leaves | `helper/useRoomSeat.ts` |
+| `rooms/{roomId}/guest` | Same shape, for the second seat | `helper/useRoomSeat.ts` |
 
 ## Security rules
 
-No Firebase rules are in this repository. There is no authentication, so access depends on the rules set in the Firebase console.
+No Firebase rules are in this repository. Access depends on the rules set in the Firebase console. Every tab signs in with Firebase Anonymous Auth, which must be enabled in the console under Authentication, Sign-in method.
 
-The host check depends on these rules. Without them, anyone can still write the host seat or replace `hostTokenHash`.
+- Realtime Database: `rooms/$roomId/host` and `rooms/$roomId/guest` allow `.read` to everyone and `.write` only when `auth != null && ((!data.exists() && newData.child('uid').val() === auth.uid) || (data.child('uid').val() === auth.uid && (!newData.exists() || newData.child('uid').val() === auth.uid)))`. A tab can take an empty seat for its own `uid`, and only that `uid` can rewrite or release it, which keeps `onDisconnect` working.
 
-- Realtime Database: `rooms/$roomId/host` allows `.read` to everyone and `.write` only when `!newData.exists()`. Clients can release the seat, but only the server route can set it. `rooms/$roomId/guest` stays open for reads and writes.
-- Firestore: an update to `rooms/{roomId}` must not change `hostTokenHash`, for example `allow update: if !request.resource.data.diff(resource.data).affectedKeys().hasAny(['hostTokenHash']);`, combined with the access the app already needs.
-
-The Admin SDK in the route bypasses these rules.
+Old room documents may still hold `hostTokenHash`. Nothing reads it.
 
 ## Environment variables
 
-`lib/firebase.ts` and `lib/firebase-admin.ts` read these from `.env`, which git ignores. Never print or commit their values.
+`lib/firebase.ts` reads these from `.env`, which git ignores. Never print or commit their values.
 
 - `NEXT_PUBLIC_FIREBASE_API_KEY`
 - `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`
@@ -87,5 +76,3 @@ The Admin SDK in the route bypasses these rules.
 - `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`
 - `NEXT_PUBLIC_FIREBASE_APP_ID`
 - `NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID`
-- `FIREBASE_ADMIN_CLIENT_EMAIL` (server only, `client_email` of a service account key)
-- `FIREBASE_ADMIN_PRIVATE_KEY` (server only, `private_key` of the same key with its `\n` escapes, in double quotes)

@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { onDisconnect, onValue, ref, runTransaction, type DatabaseReference } from "firebase/database";
-import { rtdb } from "@/lib/firebase";
+import { signInAnonymously } from "firebase/auth";
+import { auth, rtdb } from "@/lib/firebase";
 
 type SeatRole = "host" | "guest";
 
@@ -18,31 +19,23 @@ const getClientId = (roomId: string) => {
     return created;
 };
 
-export function useRoomSeat(roomId: string, role: SeatRole | null, hostToken: string | null) {
+export function useRoomSeat(roomId: string) {
     const router = useRouter();
     const [claimedRole, setClaimedRole] = useState<SeatRole | null>(null);
 
     useEffect(() => {
-        if (!role) return;
-
         const clientId = getClientId(roomId);
+        const seatKey = `photobooth-seat-${roomId}`;
         let cancelled = false;
         let held: DatabaseReference | null = null;
         let unsubscribe = () => {};
 
         const claim = async (seatRef: DatabaseReference) => {
-            if (role === "host") {
-                const response = await fetch(`/api/rooms/${roomId}/host`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ token: hostToken, clientId }),
-                });
-
-                return response.ok;
-            }
+            await auth.authStateReady();
+            const user = auth.currentUser ?? (await signInAnonymously(auth)).user;
 
             const result = await runTransaction(seatRef, (current) => {
-                if (current === null || current === clientId) return clientId;
+                if (current === null || current.clientId === clientId) return { clientId, uid: user.uid };
                 return undefined;
             });
 
@@ -51,36 +44,51 @@ export function useRoomSeat(roomId: string, role: SeatRole | null, hostToken: st
 
         const release = (seatRef: DatabaseReference) => {
             onDisconnect(seatRef).cancel().catch(console.error);
-            runTransaction(seatRef, (current) =>
-                current === clientId ? null : undefined
-            ).catch(console.error);
+            runTransaction(seatRef, (current) => {
+                return current?.clientId === clientId ? null : undefined;
+            }).catch(console.error);
         };
 
         const run = async () => {
-            const seatRef = ref(rtdb, `rooms/${roomId}/${role}`);
+            const order: SeatRole[] = sessionStorage.getItem(seatKey) === "guest" ? ["guest", "host"] : ["host", "guest"];
+            let role: SeatRole | null = null;
+            let seatRef: DatabaseReference | null = null;
 
-            if (!(await claim(seatRef))) {
+            for (const candidate of order) {
+                const candidateRef = ref(rtdb, `rooms/${roomId}/${candidate}`);
+
+                if (await claim(candidateRef)) {
+                    role = candidate;
+                    seatRef = candidateRef;
+                    break;
+                }
+            }
+
+            if (!role || !seatRef) {
                 if (!cancelled) router.replace("/?error=room-full");
                 return;
             }
+
+            sessionStorage.setItem(seatKey, role);
 
             if (cancelled) {
                 release(seatRef);
                 return;
             }
 
-            held = seatRef;
+            const claimedRef = seatRef;
+            held = claimedRef;
 
-            await onDisconnect(seatRef).remove();
+            await onDisconnect(claimedRef).remove();
 
             if (cancelled) return;
 
-            unsubscribe = onValue(seatRef, (snapshot) => {
+            unsubscribe = onValue(claimedRef, (snapshot) => {
                 if (cancelled || snapshot.exists()) return;
 
-                claim(seatRef)
+                claim(claimedRef)
                     .then((committed) => {
-                        if (committed && !cancelled) return onDisconnect(seatRef).remove();
+                        if (committed && !cancelled) return onDisconnect(claimedRef).remove();
                     })
                     .catch((error) => {
                         console.error("ROOM SEAT CLAIM ERROR", error);
@@ -100,7 +108,7 @@ export function useRoomSeat(roomId: string, role: SeatRole | null, hostToken: st
 
             if (held) release(held);
         };
-    }, [roomId, role, hostToken, router]);
+    }, [roomId, router]);
 
     return claimedRole;
 }

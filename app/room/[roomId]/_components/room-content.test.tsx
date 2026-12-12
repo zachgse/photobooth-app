@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 
 const h = vi.hoisted(() => ({
@@ -7,6 +7,8 @@ const h = vi.hoisted(() => ({
     seat: vi.fn((): "host" | "guest" | null => null),
     updateDoc: vi.fn(() => Promise.resolve()),
     getDoc: vi.fn(),
+    runTransaction: vi.fn(),
+    txUpdate: vi.fn(),
     replace: vi.fn(),
     router: null as unknown,
     toast: {
@@ -43,22 +45,20 @@ vi.mock("@/components/toast", () => ({
         TRANSFER: "transfer",
     },
 }));
-vi.mock("@/lib/firebase", () => ({ db: {}, rtdb: {} }));
+vi.mock("@/lib/firebase", () => ({ db: {}, rtdb: {}, auth: {} }));
 vi.mock("firebase/firestore", () => ({
     doc: () => ({}),
     getDoc: (...args: unknown[]) => h.getDoc(...args),
     onSnapshot: () => () => {},
     updateDoc: h.updateDoc,
+    runTransaction: (...args: unknown[]) => h.runTransaction(...args),
 }));
 vi.mock("@/helper/useServerClock", () => ({
     useServerClock: () => ({ isSynced: true, getServerTime: () => 0 }),
 }));
 vi.mock("@/helper/useCaptureSync", () => ({ useCaptureSync: () => {} }));
 vi.mock("@/helper/useRoomSeat", () => ({ useRoomSeat: h.seat }));
-vi.mock("@/helper/utils", () => ({
-    captureScreenshot: () => null,
-    hashToken: (t: string) => Promise.resolve(`hash:${t}`),
-}));
+vi.mock("@/helper/utils", () => ({ captureScreenshot: () => null }));
 vi.mock("../../../../components/timer", () => ({ Timer: () => null }));
 vi.mock("../../../../components/photobooth-strip", () => ({ generatePhotoboothStrip: vi.fn() }));
 vi.mock("./generated-photo", () => ({ default: () => null }));
@@ -84,12 +84,6 @@ const makeCtx = (over: Partial<Ctx> = {}): Ctx => ({
     ...over,
 });
 
-const roomDoc = (data: Record<string, unknown> | undefined) =>
-    h.getDoc.mockResolvedValue({ data: () => data });
-
-const seatRoles = () => (h.seat.mock.calls as unknown as [string, string | null][]).map((c) => c[1]);
-const lastSeatRole = () => seatRoles().at(-1);
-
 const memoryStorage = () => {
     const map = new Map<string, string>();
     return {
@@ -108,7 +102,8 @@ beforeEach(() => {
     h.seat.mockReturnValue(null);
     h.updateDoc.mockClear();
     h.getDoc.mockReset();
-    roomDoc({ hostTokenHash: "hash:secret" });
+    h.runTransaction.mockReset();
+    h.txUpdate.mockReset();
     h.replace.mockClear();
     Object.values(h.toast).forEach((f) => f.mockClear());
     h.ctx = makeCtx();
@@ -116,74 +111,27 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-test("stored matching token resolves the host role", async () => {
-    localStorage.setItem("photobooth-host-token-abc", "secret");
+test("role comes from useRoomSeat with the room id", () => {
+    h.seat.mockReturnValue("host");
     render(<RoomContent roomId="abc" />);
-    await waitFor(() => expect(lastSeatRole()).toBe("host"));
-    expect(seatRoles()).not.toContain("guest");
+    expect(h.seat).toHaveBeenCalledWith("abc");
 });
 
-test("passes a null role to the seat hook until the room is resolved", async () => {
-    h.getDoc.mockReturnValue(new Promise(() => {}));
-    localStorage.setItem("photobooth-host-token-abc", "secret");
-    render(<RoomContent roomId="abc" />);
-    await Promise.resolve();
-    expect(seatRoles().every((r) => r === null)).toBe(true);
-});
-
-test("no token resolves the guest role", async () => {
-    render(<RoomContent roomId="abc" />);
-    await waitFor(() => expect(lastSeatRole()).toBe("guest"));
-});
-
-test("wrong token resolves the guest role", async () => {
-    localStorage.setItem("photobooth-host-token-abc", "nope");
-    render(<RoomContent roomId="abc" />);
-    await waitFor(() => expect(lastSeatRole()).toBe("guest"));
-});
-
-test("room without hostTokenHash resolves the guest role", async () => {
-    roomDoc({});
-    localStorage.setItem("photobooth-host-token-abc", "secret");
-    render(<RoomContent roomId="abc" />);
-    await waitFor(() => expect(lastSeatRole()).toBe("guest"));
-});
-
-test("token for another room does not make the user host", async () => {
-    localStorage.setItem("photobooth-host-token-other", "secret");
-    render(<RoomContent roomId="abc" />);
-    await waitFor(() => expect(lastSeatRole()).toBe("guest"));
-});
-
-test("host token in the URL is saved, the URL is cleaned and the user is host", async () => {
-    window.history.replaceState({}, "", "/room/abc?host=secret");
-    render(<RoomContent roomId="abc" />);
-    await waitFor(() => expect(lastSeatRole()).toBe("host"));
-    expect(localStorage.getItem("photobooth-host-token-abc")).toBe("secret");
-    expect(h.replace).toHaveBeenCalledWith("/room/abc");
-});
-
-test("wrong host token in the URL still cleans the URL and joins as guest", async () => {
-    window.history.replaceState({}, "", "/room/abc?host=bad");
-    render(<RoomContent roomId="abc" />);
-    await waitFor(() => expect(lastSeatRole()).toBe("guest"));
-    expect(h.replace).toHaveBeenCalledWith("/room/abc");
-});
-
-test("no URL token does not call router.replace", async () => {
-    render(<RoomContent roomId="abc" />);
-    await waitFor(() => expect(lastSeatRole()).toBe("guest"));
-    expect(h.replace).not.toHaveBeenCalled();
-});
-
-test("does not start or write clock sync while the seat role is null", async () => {
+test("does not start or write clock sync while no seat is claimed", () => {
     const ctx = makeCtx();
     h.ctx = ctx;
     render(<RoomContent roomId="abc" />);
-    await waitFor(() => expect(lastSeatRole()).toBe("guest"));
     expect(ctx.start).not.toHaveBeenCalled();
     expect(ctx.setRole).not.toHaveBeenCalled();
     expect(h.updateDoc).not.toHaveBeenCalled();
+});
+
+test("host param in the URL is ignored", () => {
+    window.history.replaceState({}, "", "/room/abc?host=secret");
+    h.seat.mockReturnValue("guest");
+    render(<RoomContent roomId="abc" />);
+    expect(h.replace).not.toHaveBeenCalled();
+    expect(localStorage.getItem("photobooth-host-token-abc")).toBeNull();
 });
 
 test("starts with the claimed role and sets it on the context", () => {
@@ -205,46 +153,24 @@ test("starts once the seat hook returns a role after being null", () => {
     expect(ctx.start).toHaveBeenCalledWith("abc", "host", expect.anything());
 });
 
-test("copy host link button is shown for the host with a token and copies the host URL", async () => {
-    const writeText = vi.fn(() => Promise.resolve());
-    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    h.seat.mockReturnValue("host");
-    localStorage.setItem("photobooth-host-token-abc", "secret");
-    render(<RoomContent roomId="abc" />);
-    const button = await screen.findByText("Copy host link");
-    fireEvent.click(button);
-    await waitFor(() =>
-        expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/room/abc?host=secret`)
-    );
-    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith("Host link copied", expect.anything()));
+test("no copy host link button for either role", () => {
+    for (const role of ["host", "guest"] as const) {
+        h.seat.mockReturnValue(role);
+        render(<RoomContent roomId="abc" />);
+        expect(screen.queryByText("Copy host link")).toBeNull();
+        cleanup();
+    }
 });
 
-test("copy host link button is hidden for a guest", async () => {
-    h.seat.mockReturnValue("guest");
+test.each(["host", "guest"] as const)("%s sees the join toast once a seat is claimed", async (role) => {
     render(<RoomContent roomId="abc" />);
-    await waitFor(() => expect(lastSeatRole()).toBe("guest"));
-    expect(screen.queryByText("Copy host link")).toBeNull();
-});
-
-test("copy host link button is hidden when the host has no valid token", async () => {
-    h.seat.mockReturnValue("host");
-    render(<RoomContent roomId="abc" />);
-    await waitFor(() => expect(lastSeatRole()).toBe("guest"));
-    expect(screen.queryByText("Copy host link")).toBeNull();
-});
-
-test("guest sees the join toast", async () => {
+    expect(h.toast.success).not.toHaveBeenCalledWith("You have joined the session", expect.anything());
+    cleanup();
+    h.seat.mockReturnValue(role);
     render(<RoomContent roomId="abc" />);
     await waitFor(() =>
         expect(h.toast.success).toHaveBeenCalledWith("You have joined the session", expect.anything())
     );
-});
-
-test("host does not see the join toast", async () => {
-    localStorage.setItem("photobooth-host-token-abc", "secret");
-    render(<RoomContent roomId="abc" />);
-    await waitFor(() => expect(lastSeatRole()).toBe("host"));
-    expect(h.toast.success).not.toHaveBeenCalledWith("You have joined the session", expect.anything());
 });
 
 test("stop is called on unmount", () => {

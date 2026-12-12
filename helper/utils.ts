@@ -2,11 +2,6 @@ export function generateRoomId() {
     return Math.random().toString(36).substring(2,8).toUpperCase();
 }
 
-export async function hashToken(token: string) {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
-    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 export const captureScreenshot = (video: HTMLVideoElement | null) => {
     if (!video || !video.videoWidth || !video.videoHeight) return;
 
