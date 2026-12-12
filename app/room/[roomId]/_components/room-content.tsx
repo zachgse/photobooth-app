@@ -291,10 +291,6 @@ export default function RoomContent({ roomId }: RoomContentProps) {
         const localPic = webcamRef.current?.getScreenshot();
         const remotePic = captureScreenshot(video);
 
-        if (flashTimeout.current) clearTimeout(flashTimeout.current);
-        setFlash(true);
-        flashTimeout.current = setTimeout(() => setFlash(false), FLASH_TIME);
-
         if (!localPic || !remotePic) {
             if (failedCaptureIds.current.has(captureId) || okCaptureIds.current.has(captureId)) return;
 
@@ -309,6 +305,10 @@ export default function RoomContent({ roomId }: RoomContentProps) {
         if (failedCaptureIds.current.has(captureId)) return;
 
         if (!role) return;
+
+        if (flashTimeout.current) clearTimeout(flashTimeout.current);
+        setFlash(true);
+        flashTimeout.current = setTimeout(() => setFlash(false), FLASH_TIME);
 
         const pair: CapturedPair = {
             localPic,

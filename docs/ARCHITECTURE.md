@@ -93,7 +93,7 @@ Both browsers take the photo at the same server time. No image is sent between t
 1. `useServerClock` reads `.info/connected` and `.info/serverTimeOffset`, and reports `isSynced` after 1.5 seconds without a change.
 2. Each side writes its state to `clockSync.{role}`. Buttons appear when both are `true` and `peerStatus` is `connected` (`canCapture`).
 3. Either user clicks Capture. A transaction writes `captureEvent` with `captureAt` set 3 seconds ahead (`PHOTO_TIME`), and deletes `captures` entries that are no longer needed: undecided or `failed` ones untouched for 10 minutes, and `ok` or `retaken` ones untouched for 24 hours. A tab ignores stored photos older than 24 hours, so a reload a day later starts with an empty strip.
-4. `useCaptureSync` sees the new event ID on both sides, counts down 3, 2, 1 and calls `capturePhoto`. `capturePhoto` grabs both frames first, then shows "Smile!" with a short white flash, so the flash is never in the photo.
+4. `useCaptureSync` sees the new event ID on both sides, counts down 3, 2, 1 and calls `capturePhoto`. `capturePhoto` grabs both frames first, then shows "Smile!" with a short white flash, so the flash is never in the photo. A failed capture shows no flash.
 5. Firestore decides each capture's outcome once, in `captures.{captureId}.result`, and both sides follow it.
    - `capturePhoto` builds a `CapturedPair`, tagged with the capture event ID, and keeps it as pending.
    - `reportSuccess` runs a transaction that sets `captures.{id}.{role}`. If the other role is already set, it also sets `result` to `ok`.
