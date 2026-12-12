@@ -24,34 +24,36 @@ const slideDown: Variants = {
 
 export default function GeneratedPhoto({photo}:GeneratedPhotoProps) {
     return (
-        <div className="w-full min-h-dvh flex flex-col items-center p-4">
+        <div className="w-full h-dvh overflow-hidden flex flex-col items-center p-4">
             <Image
                 src={printer}
                 alt="Printer preview"
-                className="md:w-60 w-full h-auto grow-0"
+                className="h-20 md:h-28 w-auto shrink-0"
             />
-            <motion.div
-                className="flex-1 min-h-0 w-full flex justify-center"
-                variants={slideDown}
-                initial="hidden"
-                whileInView="visible"
-                viewport={{ once: true, amount: 0.3 }}
-            >
-                <Image
-                    src={photo}
-                    alt="Photobooth strip"
-                    width={600}
-                    height={1800}
-                    className="w-auto h-full max-w-full object-contain"
-                />
-            </motion.div>
+            <div className="flex-1 min-h-0 w-full flex items-center justify-center gap-4">
+                <motion.div
+                    className="h-full min-w-0 aspect-[1/3]"
+                    variants={slideDown}
+                    initial="hidden"
+                    whileInView="visible"
+                    viewport={{ once: true, amount: 0.3 }}
+                >
+                    <Image
+                        src={photo}
+                        alt="Photobooth strip"
+                        width={600}
+                        height={1800}
+                        className="w-full h-full object-contain"
+                    />
+                </motion.div>
 
-            <a href={photo} target="_blank" download
-                className="bg-black px-12 py-4 text-white rounded-lg 
-                    flex items-center justify-center gap-2 cursor-pointer mt-4">
-                <GoDownload />
-                Download
-            </a>
+                <a href={photo} target="_blank" download
+                    className="bg-black px-4 py-3 md:px-12 md:py-4 text-white rounded-lg
+                        flex items-center justify-center gap-2 cursor-pointer shrink-0">
+                    <GoDownload />
+                    Download
+                </a>
+            </div>
         </div>
     )
 }
