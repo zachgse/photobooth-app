@@ -68,6 +68,7 @@ async function startHost() {
         wrapper: ({ children }) => <RTCContextProvider>{children}</RTCContextProvider>,
     });
     act(() => result.current.start("room", "host", stream));
+    await flush();
     act(() => h.listeners[0].cb({ data: () => ({ guestJoin: "g1" }) }));
     await flush();
     h.batches.length = 0;
@@ -82,6 +83,7 @@ beforeEach(() => {
     FakePC.instances.length = 0;
     vi.stubGlobal("RTCPeerConnection", FakePC);
     vi.stubGlobal("crypto", { randomUUID: () => "session-1" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, json: async () => ({}) }));
 });
 
 afterEach(() => {

@@ -4,7 +4,7 @@ Found by reading the code on 2026-12-12. None were reproduced in a live two-pers
 
 ## Behavior
 
-- **No TURN server.** Users behind strict NATs may not connect.
+- **TURN fails quietly.** If the Cloudflare env vars are missing or wrong, `/api/turn` fails and the app falls back to STUN only, with no message in the UI. Users behind strict NATs then may not connect. Look for `TURN CONFIG ERROR` or `TURN CREDENTIALS ERROR` in the server logs.
 
 ## Setup
 

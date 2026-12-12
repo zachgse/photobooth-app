@@ -76,6 +76,7 @@ beforeEach(() => {
     h.updateDoc.mockReset().mockResolvedValue(undefined);
     vi.stubGlobal("RTCPeerConnection", FakePC);
     vi.stubGlobal("MediaStream", FakeMediaStream);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, json: async () => ({}) }));
 });
 
 afterEach(() => {
@@ -85,6 +86,7 @@ afterEach(() => {
 
 async function hostWithGuest(result: { current: ReturnType<typeof useRTC> & object }, guestJoin = "g1") {
     act(() => result.current.start("room", "host", stream));
+    await flush();
     await emit(live("room")[0], snap({ guestJoin }));
     return FakePC.instances[FakePC.instances.length - 1];
 }
@@ -156,6 +158,7 @@ test("host renegotiates with the same guestJoin when connection fails", async ()
 test("guest writes guestJoin, answers only its own new offer, tagging answer and candidates with sessionId", async () => {
     const { result } = mount();
     act(() => result.current.start("room", "guest", stream));
+    await flush();
     const guestJoin = h.updateDoc.mock.calls[0][1].guestJoin;
     expect(guestJoin).toBeTruthy();
 
@@ -229,4 +232,76 @@ test("stop unsubscribes everything, closes the pc and resets to waiting", async 
     expect(pc.closed).toBe(true);
     expect(result.current.peerStatus).toBe("waiting");
     expect(result.current.remoteStream).toBeNull();
+});
+
+const iceReply = (iceServers: unknown) => ({ ok: true, json: async () => ({ iceServers }) });
+
+test("peer connection uses the fetched ICE servers with a candidate pool", async () => {
+    const servers = [{ urls: ["turn:t:3478"], username: "u", credential: "c" }];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(iceReply(servers)));
+    const configs: RTCConfiguration[] = [];
+    class ConfigPC extends FakePC {
+        constructor(config: RTCConfiguration) {
+            super();
+            configs.push(config);
+        }
+    }
+    vi.stubGlobal("RTCPeerConnection", ConfigPC);
+    const { result } = mount();
+
+    await hostWithGuest(result);
+
+    expect(configs[0]).toEqual({ iceServers: servers, iceCandidatePoolSize: 10 });
+});
+
+test.each([
+    ["fetch rejects", () => vi.fn().mockRejectedValue(new Error("offline"))],
+    ["response not ok", () => vi.fn().mockResolvedValue({ ok: false, json: async () => ({}) })],
+    ["empty list", () => vi.fn().mockResolvedValue(iceReply([]))],
+    ["invalid list", () => vi.fn().mockResolvedValue(iceReply("nope"))]
+])("falls back to Google STUN when %s", async (_name, makeFetch) => {
+    vi.stubGlobal("fetch", makeFetch());
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const configs: RTCConfiguration[] = [];
+    class ConfigPC extends FakePC {
+        constructor(config: RTCConfiguration) {
+            super();
+            configs.push(config);
+        }
+    }
+    vi.stubGlobal("RTCPeerConnection", ConfigPC);
+    const { result } = mount();
+
+    await hostWithGuest(result);
+
+    expect(configs[0].iceServers).toEqual([
+        { urls: ["stun:stun.l.google.com:19302", "stun:stun2.l.google.com:19302"] }
+    ]);
+});
+
+test("stop during a pending fetch creates no listener or peer connection", async () => {
+    let resolveFetch!: (value: unknown) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise((resolve) => { resolveFetch = resolve; })));
+    const { result } = mount();
+
+    act(() => result.current.start("room", "host", stream));
+    act(() => result.current.stop());
+    await act(async () => { resolveFetch(iceReply([{ urls: ["stun:a:3478"] }])); });
+    await flush();
+
+    expect(h.listeners).toHaveLength(0);
+    expect(FakePC.instances).toHaveLength(0);
+});
+
+test("a newer start supersedes a pending one", async () => {
+    const resolvers: ((value: unknown) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn(() => new Promise((resolve) => { resolvers.push(resolve); })));
+    const { result } = mount();
+
+    act(() => result.current.start("room", "host", stream));
+    act(() => result.current.start("room", "host", stream));
+    await act(async () => { resolvers.forEach((resolve) => resolve(iceReply([{ urls: ["stun:a:3478"] }]))); });
+    await flush();
+
+    expect(live("room")).toHaveLength(1);
 });

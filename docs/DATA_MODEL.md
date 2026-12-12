@@ -83,3 +83,8 @@ Old room documents may still hold `hostTokenHash`. Nothing reads it.
 - `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`
 - `NEXT_PUBLIC_FIREBASE_APP_ID`
 - `NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID`
+
+`app/api/turn/route.ts` reads these server-only variables. Never prefix them with `NEXT_PUBLIC_`, which would expose the token to the browser. Create the key in the Cloudflare dashboard under Realtime, TURN Server.
+
+- `CLOUDFLARE_TURN_KEY_ID`
+- `CLOUDFLARE_TURN_API_TOKEN`

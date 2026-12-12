@@ -25,6 +25,27 @@ interface Negotiation {
     unsubs: (() => void)[];
 }
 
+const FALLBACK_ICE_SERVERS: RTCIceServer[] = [
+    {
+        urls: ["stun:stun.l.google.com:19302","stun:stun2.l.google.com:19302"]
+    }
+];
+
+const fetchIceServers = async (): Promise<RTCIceServer[]> => {
+    try {
+        const response = await fetch("/api/turn", { cache: "no-store" });
+        if (!response.ok) return FALLBACK_ICE_SERVERS;
+
+        const data = await response.json();
+        if (!Array.isArray(data?.iceServers) || data.iceServers.length === 0) return FALLBACK_ICE_SERVERS;
+
+        return data.iceServers;
+    } catch (error) {
+        console.error("TURN FETCH ERROR", error);
+        return FALLBACK_ICE_SERVERS;
+    }
+};
+
 export const RTCContext = createContext<RTCInterface|null>(null);
 
 export function RTCContextProvider({children}:{
@@ -70,6 +91,8 @@ export function RTCContextProvider({children}:{
     const start = React.useCallback((roomId:string, role:"host"|"guest", localStream:MediaStream) => {
         stop();
 
+        const startToken = negotiationCounterRef.current;
+        let iceServers = FALLBACK_ICE_SERVERS;
         const roomRef = doc(db,"rooms",roomId);
 
         const beginNegotiation = () => {
@@ -144,11 +167,7 @@ export function RTCContextProvider({children}:{
 
         const createNegotiation = (sessionId:string, localCollection:string) => {
             const pc = new RTCPeerConnection({
-                iceServers: [
-                    {
-                        urls: ["stun:stun.l.google.com:19302","stun:stun2.l.google.com:19302"]
-                    }
-                ],
+                iceServers,
                 iceCandidatePoolSize: 10
             });
 
@@ -291,43 +310,49 @@ export function RTCContextProvider({children}:{
             });
         };
 
-        if (role === "host") {
-            roomUnsubRef.current = onSnapshot(
-                roomRef,
-                (snapshot) => {
-                    const guestJoin = snapshot.data()?.guestJoin;
-                    if (!guestJoin || guestJoin === lastGuestJoinRef.current) return;
+        fetchIceServers().then((servers) => {
+            if (startToken !== negotiationCounterRef.current) return;
 
-                    negotiateHost(guestJoin).catch((error) => {
-                        console.error("HOST NEGOTIATION ERROR", error);
-                    });
-                },
-                (error) => {
-                    console.error("HOST SIGNALING SNAPSHOT ERROR", error);
-                }
-            );
-        } else {
-            const guestJoin = crypto.randomUUID();
+            iceServers = servers;
 
-            roomUnsubRef.current = onSnapshot(
-                roomRef,
-                (snapshot) => {
-                    const offer = snapshot.data()?.offer;
-                    if (!offer || offer.guestJoin !== guestJoin || offer.sessionId === lastSessionRef.current) return;
+            if (role === "host") {
+                roomUnsubRef.current = onSnapshot(
+                    roomRef,
+                    (snapshot) => {
+                        const guestJoin = snapshot.data()?.guestJoin;
+                        if (!guestJoin || guestJoin === lastGuestJoinRef.current) return;
 
-                    answerOffer(offer).catch((error) => {
-                        console.error("GUEST NEGOTIATION ERROR", error);
-                    });
-                },
-                (error) => {
-                    console.error("GUEST SIGNALING SNAPSHOT ERROR", error);
-                }
-            );
+                        negotiateHost(guestJoin).catch((error) => {
+                            console.error("HOST NEGOTIATION ERROR", error);
+                        });
+                    },
+                    (error) => {
+                        console.error("HOST SIGNALING SNAPSHOT ERROR", error);
+                    }
+                );
+            } else {
+                const guestJoin = crypto.randomUUID();
 
-            updateDoc(roomRef, { guestJoin }).catch((error) => {
-                console.error("GUEST JOIN WRITE ERROR", error);
-            });
-        }
+                roomUnsubRef.current = onSnapshot(
+                    roomRef,
+                    (snapshot) => {
+                        const offer = snapshot.data()?.offer;
+                        if (!offer || offer.guestJoin !== guestJoin || offer.sessionId === lastSessionRef.current) return;
+
+                        answerOffer(offer).catch((error) => {
+                            console.error("GUEST NEGOTIATION ERROR", error);
+                        });
+                    },
+                    (error) => {
+                        console.error("GUEST SIGNALING SNAPSHOT ERROR", error);
+                    }
+                );
+
+                updateDoc(roomRef, { guestJoin }).catch((error) => {
+                    console.error("GUEST JOIN WRITE ERROR", error);
+                });
+            }
+        });
     }, [stop, closeNegotiation]);
 
     return (

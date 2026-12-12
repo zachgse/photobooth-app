@@ -6,6 +6,7 @@
 | --- | --- |
 | `app/layout.tsx` | Root layout. Wraps every page in `RTCContextProvider` and mounts `ToastContainer` |
 | `app/page.tsx` | Home. Creates a room, with a new ID if the first one exists, or joins one by code. Shows the `?error=room-not-found` and `?error=room-full` toasts |
+| `app/api/turn/route.ts` | GET route. Asks Cloudflare for short-lived TURN credentials using the server-only token, removes port 53 URLs, and returns `{ iceServers }`. Returns 500 when the env vars are missing and 502 when Cloudflare fails |
 | `app/globals.css` | Tailwind import and the tiled page background |
 | `app/room/[roomId]/page.tsx` | Server component. Uppercases the ID, checks the room exists, redirects home if not |
 | `app/room/[roomId]/_components/room-content.tsx` | Client component that runs the session: webcams, capture, retake, mute, previews. Exports `CapturedPair` |
@@ -36,14 +37,15 @@ Once a seat is claimed, `room-content.tsx` copies the role into `RTCContextProvi
 
 ## WebRTC connection
 
-Signaling goes through the room document in Firestore. Media goes peer to peer, using Google STUN servers and no TURN server.
+Signaling goes through the room document in Firestore. Media goes peer to peer when possible, and through Cloudflare's TURN relay when a direct path fails.
 
 1. `react-webcam` calls `handleUserMedia` once the camera is ready, which stores the stream. An effect then calls `start(roomId, role, stream)` and calls `stop()` on unmount.
-2. The guest writes a new `guestJoin` id each time it starts, then listens for an `offer` addressed to that id.
-3. The host listens to the room. Whenever `guestJoin` is new, it starts a negotiation: a fresh peer connection and `sessionId`, an `offer` carrying both ids, and listeners for the matching `answer` and `answerCandidates`.
-4. The guest answers each offer with a new `sessionId` on a fresh peer connection, and listens for `offerCandidates` of that session.
-5. Each side writes ICE candidates as separate documents tagged with the `sessionId`. Remote candidates are buffered until the remote description is set.
-6. `ontrack` sets `remoteStream`, and `room-content.tsx` attaches it to the remote `<video>`.
+2. `start` fetches `/api/turn` once and uses the result for every peer connection in that session. If the fetch fails or returns no servers, it falls back to Google STUN only. Signaling starts after the fetch, and is skipped if `stop()` or a newer `start` ran in the meantime.
+3. The guest writes a new `guestJoin` id each time it starts, then listens for an `offer` addressed to that id.
+4. The host listens to the room. Whenever `guestJoin` is new, it starts a negotiation: a fresh peer connection and `sessionId`, an `offer` carrying both ids, and listeners for the matching `answer` and `answerCandidates`.
+5. The guest answers each offer with a new `sessionId` on a fresh peer connection, and listens for `offerCandidates` of that session.
+6. Each side writes ICE candidates as separate documents tagged with the `sessionId`. Remote candidates are buffered until the remote description is set.
+7. `ontrack` sets `remoteStream`, and `room-content.tsx` attaches it to the remote `<video>`.
 
 Starting a negotiation closes the previous peer connection and unsubscribes its listeners. The host then deletes all old candidate documents before it creates the new offer. A counter drops a negotiation that a newer one has replaced while it waits. When a connection becomes `disconnected` or `failed`, each side deletes its own candidates for that session.
 
