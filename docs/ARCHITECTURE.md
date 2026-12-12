@@ -4,7 +4,8 @@
 
 | File | Responsibility |
 | --- | --- |
-| `app/layout.tsx` | Root layout. Wraps every page in `RTCContextProvider` and mounts `ToastContainer` |
+| `app/layout.tsx` | Root layout. Sets the site metadata, including Open Graph and Twitter tags. Wraps every page in `RTCContextProvider` and mounts `ToastContainer` |
+| `app/opengraph-image.png`, `app/twitter-image.png` | Link preview images. Copies of `app/favicon.ico`, which is a 512×512 PNG |
 | `app/page.tsx` | Home. Creates a room, with a new ID if the first one exists, or joins one by code. Shows the `?error=room-not-found` and `?error=room-full` toasts |
 | `app/api/turn/route.ts` | GET route. Asks Cloudflare for short-lived TURN credentials using the server-only token, removes port 53 URLs, and returns `{ iceServers }`. Returns 500 when the env vars are missing and 502 when Cloudflare fails |
 | `app/globals.css` | Tailwind import and the tiled page background |
