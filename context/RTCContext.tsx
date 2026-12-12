@@ -10,6 +10,8 @@ export type PeerStatus = "waiting" | "connected" | "disconnected";
 
 interface RTCInterface {
     remoteStream: MediaStream | null;
+    remoteMuted: boolean;
+    setLocalMuted: (muted:boolean) => void;
     peerStatus: PeerStatus;
     role: Role;
     setRole: (role: Role) => void;
@@ -19,6 +21,7 @@ interface RTCInterface {
 
 interface Negotiation {
     pc: RTCPeerConnection;
+    channel: RTCDataChannel;
     sessionId: string;
     pending: RTCIceCandidateInit[];
     remoteReady: boolean;
@@ -58,7 +61,9 @@ export function RTCContextProvider({children}:{
     const lastGuestJoinRef = React.useRef<string|null>(null);
     const lastSessionRef = React.useRef<string|null>(null);
     const negotiationCounterRef = React.useRef(0);
+    const localMutedRef = React.useRef(false);
     const [remoteStream,setRemoteStream] = React.useState<MediaStream|null>(null);
+    const [remoteMuted,setRemoteMuted] = React.useState(false);
     const [peerStatus,setPeerStatus] = React.useState<PeerStatus>("waiting");
     const [role,setRole] = React.useState<Role>(null);
 
@@ -71,7 +76,23 @@ export function RTCContextProvider({children}:{
         negotiation.pc.onicecandidate = null;
         negotiation.pc.ontrack = null;
         negotiation.pc.onconnectionstatechange = null;
+        negotiation.channel.onopen = null;
+        negotiation.channel.onmessage = null;
+        negotiation.channel.close();
         negotiation.pc.close();
+    }, []);
+
+    const setLocalMuted = React.useCallback((muted:boolean) => {
+        localMutedRef.current = muted;
+
+        const channel = negotiationRef.current?.channel;
+        if (channel?.readyState !== "open") return;
+
+        try {
+            channel.send(JSON.stringify({ muted }));
+        } catch (error) {
+            console.error("MUTE STATE SEND ERROR", error);
+        }
     }, []);
 
     const stop = React.useCallback(() => {
@@ -87,6 +108,7 @@ export function RTCContextProvider({children}:{
         lastSessionRef.current = null;
         setPeerStatus("waiting");
         setRemoteStream(null);
+        setRemoteMuted(false);
     }, [closeNegotiation]);
 
     const start = React.useCallback((roomId:string, role:"host"|"guest", localStream:MediaStream) => {
@@ -98,6 +120,7 @@ export function RTCContextProvider({children}:{
 
         const beginNegotiation = () => {
             closeNegotiation();
+            setRemoteMuted(false);
 
             if (hasConnectedRef.current) {
                 setPeerStatus("disconnected");
@@ -176,8 +199,11 @@ export function RTCContextProvider({children}:{
                 pc.addTrack(track,localStream);
             });
 
+            const channel = pc.createDataChannel("status", { negotiated: true, id: 0 });
+
             const negotiation: Negotiation = {
                 pc,
+                channel,
                 sessionId,
                 pending: [],
                 remoteReady: false,
@@ -202,6 +228,30 @@ export function RTCContextProvider({children}:{
                 setRemoteStream(stream);
             };
 
+            channel.onopen = () => {
+                if (negotiationRef.current !== negotiation) return;
+
+                try {
+                    channel.send(JSON.stringify({ muted: localMutedRef.current }));
+                } catch (error) {
+                    console.error("MUTE STATE SEND ERROR", error);
+                }
+            };
+
+            channel.onmessage = (event) => {
+                if (negotiationRef.current !== negotiation) return;
+
+                try {
+                    const data = JSON.parse(event.data);
+
+                    if (typeof data?.muted === "boolean") {
+                        setRemoteMuted(data.muted);
+                    }
+                } catch (error) {
+                    console.error("MUTE STATE PARSE ERROR", error);
+                }
+            };
+
             pc.onconnectionstatechange = () => {
                 if (negotiationRef.current !== negotiation) return;
 
@@ -213,6 +263,10 @@ export function RTCContextProvider({children}:{
                     setPeerStatus("connected");
                 } else if (state === "disconnected" || state === "failed") {
                     deleteCandidates(localCollection,sessionId);
+
+                    if (state === "failed") {
+                        setRemoteMuted(false);
+                    }
 
                     if (hasConnectedRef.current) {
                         setPeerStatus("disconnected");
@@ -364,7 +418,7 @@ export function RTCContextProvider({children}:{
     }, [stop, closeNegotiation]);
 
     return (
-        <RTCContext.Provider value={{remoteStream,peerStatus,
+        <RTCContext.Provider value={{remoteStream,remoteMuted,setLocalMuted,peerStatus,
                                     role,setRole,
                                     start,stop}}>
             {children}

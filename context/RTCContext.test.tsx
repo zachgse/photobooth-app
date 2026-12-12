@@ -25,8 +25,20 @@ vi.mock("firebase/firestore", () => ({
 
 import { RTCContextProvider, useRTC } from "./RTCContext";
 
+class FakeChannel {
+    readyState = "connecting";
+    sent: string[] = [];
+    onopen: (() => void) | null = null;
+    onmessage: ((e: { data: string }) => void) | null = null;
+    send(d: string) { this.sent.push(d); }
+    close() { this.readyState = "closed"; }
+    open() { this.readyState = "open"; this.onopen?.(); }
+}
+
 class FakePC {
     static instances: FakePC[] = [];
+    channel = new FakeChannel();
+    createDataChannel() { return this.channel; }
     connectionState = "new";
     closed = false;
     remote: RTCSessionDescriptionInit | null = null;
@@ -304,4 +316,43 @@ test("a newer start supersedes a pending one", async () => {
     await flush();
 
     expect(live("room")).toHaveLength(1);
+});
+
+test("local mute state is sent on open and on change, never before open", async () => {
+    const { result } = mount();
+    const pc = await hostWithGuest(result);
+    act(() => result.current.setLocalMuted(true));
+    expect(pc.channel.sent).toEqual([]);
+    act(() => pc.channel.open());
+    expect(pc.channel.sent).toEqual([JSON.stringify({ muted: true })]);
+    act(() => result.current.setLocalMuted(false));
+    expect(pc.channel.sent[1]).toBe(JSON.stringify({ muted: false }));
+});
+
+test("remoteMuted survives disconnected and reconnect on the same negotiation, reset only by failed", async () => {
+    const { result } = mount();
+    const pc = await hostWithGuest(result);
+    act(() => pc.channel.onmessage?.({ data: JSON.stringify({ muted: true }) }));
+    act(() => pc.setState("connected"));
+    act(() => pc.setState("disconnected"));
+    expect(result.current.remoteMuted).toBe(true);
+    act(() => pc.setState("connected"));
+    expect(result.current.remoteMuted).toBe(true);
+    act(() => pc.setState("failed"));
+    expect(result.current.remoteMuted).toBe(false);
+});
+
+test("remoteMuted follows valid messages, resets on failed, and ignores stale channels", async () => {
+    const { result } = mount();
+    const first = await hostWithGuest(result, "g1");
+    act(() => first.channel.onmessage?.({ data: JSON.stringify({ muted: true }) }));
+    expect(result.current.remoteMuted).toBe(true);
+    act(() => first.channel.onmessage?.({ data: "not json" }));
+    act(() => first.channel.onmessage?.({ data: JSON.stringify({ muted: "yes" }) }));
+    expect(result.current.remoteMuted).toBe(true);
+    act(() => first.setState("failed"));
+    expect(result.current.remoteMuted).toBe(false);
+    await emit(live("room")[0], snap({ guestJoin: "g2" }));
+    act(() => first.channel.onmessage?.({ data: JSON.stringify({ muted: true }) }));
+    expect(result.current.remoteMuted).toBe(false);
 });

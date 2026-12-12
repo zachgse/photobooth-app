@@ -90,6 +90,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
     const start = context?.start;
     const stop = context?.stop;
     const setRole = context?.setRole;
+    const setLocalMuted = context?.setLocalMuted;
 
     const { isSynced, getServerTime } = useServerClock();
 
@@ -403,6 +404,10 @@ export default function RoomContent({ roomId }: RoomContentProps) {
     }, [role]);
 
     React.useEffect(() => {
+        setLocalMuted?.(isMuted);
+    }, [isMuted, setLocalMuted]);
+
+    React.useEffect(() => {
         if (!role) return;
 
         setRole?.(role);
@@ -586,6 +591,15 @@ export default function RoomContent({ roomId }: RoomContentProps) {
                                 ref={webcamRef}
                                 onUserMedia={handleUserMedia}
                                 className="w-full h-full object-cover rounded-r-xl"/>
+                        {isMuted && (
+                            <div
+                                title="Muted"
+                                aria-label="Muted"
+                                className="absolute bottom-2 left-2 bg-black/60 text-white rounded-full p-2"
+                            >
+                                <FaMicrophoneSlash />
+                            </div>
+                        )}
                     </div>
 
                     <div className="relative aspect-[3/3]">
@@ -599,6 +613,15 @@ export default function RoomContent({ roomId }: RoomContentProps) {
                         ) : (
                             <div className="bg-black text-white w-full h-full flex items-center justify-center rounded-r-xl">
                                 <p className="text-xs">Waiting for other user</p>
+                            </div>
+                        )}
+                        {context?.remoteStream && context.remoteMuted && (
+                            <div
+                                title="Muted"
+                                aria-label="Muted"
+                                className="absolute bottom-2 left-2 bg-black/60 text-white rounded-full p-2"
+                            >
+                                <FaMicrophoneSlash />
                             </div>
                         )}
                     </div>

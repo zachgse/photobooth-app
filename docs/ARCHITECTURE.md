@@ -14,7 +14,7 @@
 | `components/photobooth-strip.tsx` | `generatePhotoboothStrip`, draws the 600x1800 strip on a canvas and returns a PNG data URL. Not a React component |
 | `components/timer.tsx` | Countdown overlay |
 | `components/toast.tsx` | `customToast` wrapper and `TOAST_IDS` |
-| `context/RTCContext.tsx` | Peer connection, offer and answer signaling, ICE candidates, reconnection, remote stream, peer status, user role. Exposes `useRTC` with `start`, `stop`, `peerStatus`, `remoteStream`, `role` and `setRole` |
+| `context/RTCContext.tsx` | Peer connection, offer and answer signaling, ICE candidates, reconnection, remote stream, peer status, user role. Exposes `useRTC` with `start`, `stop`, `peerStatus`, `remoteStream`, `remoteMuted`, `setLocalMuted`, `role` and `setRole` |
 | `helper/useServerClock.ts` | Estimates server time from the Realtime Database offset |
 | `helper/useCaptureSync.ts` | Listens for capture, capture-fail and retake events and runs the countdown |
 | `helper/useRoomSeat.ts` | Signs in anonymously, claims whichever of the two seats is free in the Realtime Database, returns that seat as the role, and sends a visitor who finds both taken to `/?error=room-full` |
@@ -46,6 +46,7 @@ Signaling goes through the room document in Firestore. Media goes peer to peer w
 5. The guest answers each offer with a new `sessionId` on a fresh peer connection, and listens for `offerCandidates` of that session.
 6. Each side writes ICE candidates as separate documents tagged with the `sessionId`. Remote candidates are buffered until the remote description is set.
 7. `ontrack` sets `remoteStream`, and `room-content.tsx` attaches it to the remote `<video>`.
+8. Every peer connection also opens a `status` data channel. Both sides create it with `negotiated: true, id: 0`, so it needs no extra signaling. It carries the mute state as JSON `{ muted }`. See "Mute indicator".
 
 Starting a negotiation closes the previous peer connection and unsubscribes its listeners. The host then deletes all old candidate documents before it creates the new offer. A counter drops a negotiation that a newer one has replaced while it waits. When a connection becomes `disconnected` or `failed`, each side deletes its own candidates for that session.
 
@@ -58,6 +59,13 @@ Starting a negotiation closes the previous peer connection and unsubscribes its 
 - Network drop: when the connection state becomes `failed`, the host negotiates again with the same guest.
 
 `peerStatus` is `waiting` until the first connection, then `connected` or `disconnected`. While disconnected, `remoteStream` is `null`, the remote video shows the waiting placeholder, the capture buttons hide, and `room-content.tsx` shows a warning toast. When the peers connect again, a success toast replaces it.
+
+## Mute indicator
+
+1. The mute button sets `audioTrack.enabled` on the local stream, and an effect in `room-content.tsx` passes `isMuted` to `setLocalMuted`.
+2. `setLocalMuted` keeps the value in a ref and sends `{ muted }` on the `status` channel if it is open. When a channel opens, it sends the current value, so the state survives renegotiation and reaches a partner who joins late.
+3. A message sets `remoteMuted` only if it comes from the current negotiation. `remoteMuted` resets to `false` on `stop`, at the start of each negotiation, and when the connection becomes `failed`. It is kept on `disconnected`, because the connection can recover on its own without reopening the channel. The remote tile hides the badge anyway while `remoteStream` is `null`.
+4. Each video tile shows a `FaMicrophoneSlash` badge in its bottom-left corner: the local tile when `isMuted`, the remote tile when `remoteStream` is set and `remoteMuted` is `true`.
 
 ## Synchronized capture
 

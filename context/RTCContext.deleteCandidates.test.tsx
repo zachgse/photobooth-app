@@ -51,6 +51,7 @@ class FakePC {
         FakePC.instances.push(this);
     }
     addTrack() {}
+    createDataChannel() { return { close() {}, send() {}, onopen: null, onmessage: null }; }
     async createOffer() { return { type: "offer", sdp: "o" }; }
     async setLocalDescription() {}
     close() {}
