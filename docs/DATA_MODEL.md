@@ -56,6 +56,8 @@ Used for `.info/connected` and `.info/serverTimeOffset`, and for the room seats.
 | `rooms/{roomId}/host` | `{ clientId, uid }`: client ID of the tab in the first seat (the one that sends the WebRTC offer), and the anonymous Firebase Auth `uid` allowed to remove it. Removed by `onDisconnect` or when that tab leaves | `helper/useRoomSeat.ts` |
 | `rooms/{roomId}/guest` | Same shape, for the second seat | `helper/useRoomSeat.ts` |
 
+`room-content.tsx` also reads the other participant's seat to choose the status toast text.
+
 ## Security rules
 
 The rules are in `database.rules.json` (Realtime Database) and `firestore.rules` (Firestore) at the repository root. `firebase.json` points the Firebase CLI at both files. They take effect only once deployed:

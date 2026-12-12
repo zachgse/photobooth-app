@@ -9,7 +9,6 @@ export const TOAST_IDS = {
     CREATE: "create-notification",
     JOIN: "join-notification",
     WAITING: "waiting-notification",
-    CONNECTION: "connection-notification",
     RECONNECT: "reconnect-notification",
     CAPTURE: "capture-notification",
     RETAKE: "retake-notification",
@@ -35,6 +34,16 @@ export const customToast = {
             autoClose: false,
             ...config,
         }),
+
+    update: (
+        id: string | number,
+        message: string,
+        type: "info" | "warning",
+        config?: ToastConfig
+    ) =>
+        toastify.isActive(id)
+            ? toastify.update(id, { render: message, type, ...config })
+            : toastify(message, { toastId: id, type, ...config }),
 
     dismiss: (id?: string | number) => toastify.dismiss(id),
 };

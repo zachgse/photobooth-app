@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 
 const h = vi.hoisted(() => ({
@@ -11,7 +11,11 @@ const h = vi.hoisted(() => ({
     txUpdate: vi.fn(),
     replace: vi.fn(),
     router: null as unknown,
+    seatCb: null as null | ((s: { exists: () => boolean }) => void),
+    snapCb: null as null | ((s: { exists: () => boolean; data: () => unknown }) => void),
+    synced: true,
     toast: {
+        update: vi.fn(),
         success: vi.fn(),
         warning: vi.fn(),
         info: vi.fn(),
@@ -40,7 +44,6 @@ vi.mock("@/components/toast", () => ({
     TOAST_IDS: {
         JOIN: "join",
         WAITING: "waiting",
-        CONNECTION: "connection",
         RECONNECT: "reconnect",
         TRANSFER: "transfer",
     },
@@ -49,12 +52,22 @@ vi.mock("@/lib/firebase", () => ({ db: {}, rtdb: {}, auth: {} }));
 vi.mock("firebase/firestore", () => ({
     doc: () => ({}),
     getDoc: (...args: unknown[]) => h.getDoc(...args),
-    onSnapshot: () => () => {},
+    onSnapshot: (_ref: unknown, cb: (s: { exists: () => boolean; data: () => unknown }) => void) => {
+        h.snapCb = cb;
+        return () => {};
+    },
     updateDoc: h.updateDoc,
     runTransaction: (...args: unknown[]) => h.runTransaction(...args),
 }));
+vi.mock("firebase/database", () => ({
+    ref: (_db: unknown, path: string) => ({ path }),
+    onValue: (_ref: unknown, cb: (s: { exists: () => boolean }) => void) => {
+        h.seatCb = cb;
+        return () => {};
+    },
+}));
 vi.mock("@/helper/useServerClock", () => ({
-    useServerClock: () => ({ isSynced: true, getServerTime: () => 0 }),
+    useServerClock: () => ({ isSynced: h.synced, getServerTime: () => 0 }),
 }));
 vi.mock("@/helper/useCaptureSync", () => ({ useCaptureSync: () => {} }));
 vi.mock("@/helper/useRoomSeat", () => ({ useRoomSeat: h.seat }));
@@ -110,6 +123,9 @@ beforeEach(() => {
     h.replace.mockClear();
     Object.values(h.toast).forEach((f) => f.mockClear());
     h.ctx = makeCtx();
+    h.seatCb = null;
+    h.snapCb = null;
+    h.synced = true;
 });
 
 afterEach(cleanup);
@@ -195,21 +211,16 @@ test("stop is called on unmount", () => {
     expect(ctx.stop).toHaveBeenCalled();
 });
 
-test("warns on disconnect, then dismisses it and shows success on reconnect", () => {
+test("shows a reconnect toast only after a disconnect", () => {
     h.seat.mockReturnValue("host");
     h.ctx = makeCtx({ role: "host", peerStatus: "connected" });
     const { rerender } = render(<RoomContent roomId="abc" />);
-    expect(h.toast.warning).not.toHaveBeenCalled();
-
     h.ctx = makeCtx({ role: "host", peerStatus: "disconnected" });
     rerender(<RoomContent roomId="abc" />);
-    expect(h.toast.warning).toHaveBeenCalledWith(expect.any(String), { toastId: "connection", autoClose: false });
-
-    h.toast.dismiss.mockClear();
+    expect(h.toast.success).not.toHaveBeenCalledWith("Other user reconnected", expect.anything());
     h.ctx = makeCtx({ role: "host", peerStatus: "connected" });
     rerender(<RoomContent roomId="abc" />);
-    expect(h.toast.dismiss).toHaveBeenCalledWith("connection");
-    expect(h.toast.success).toHaveBeenCalledWith("Your partner reconnected", { toastId: "reconnect", autoClose: 3000 });
+    expect(h.toast.success).toHaveBeenCalledWith("Other user reconnected", { toastId: "reconnect", autoClose: 3000 });
 });
 
 test("no reconnect toast when first connecting from waiting", () => {
@@ -218,7 +229,88 @@ test("no reconnect toast when first connecting from waiting", () => {
     const { rerender } = render(<RoomContent roomId="abc" />);
     h.ctx = makeCtx({ role: "host", peerStatus: "connected" });
     rerender(<RoomContent roomId="abc" />);
-    expect(h.toast.success).not.toHaveBeenCalledWith("Your partner reconnected", expect.anything());
+    expect(h.toast.success).not.toHaveBeenCalledWith("Other user reconnected", expect.anything());
+});
+
+const lastStatus = () => h.toast.update.mock.calls.at(-1)?.slice(0, 3);
+const setSeated = (seated: boolean) => act(() => h.seatCb?.({ exists: () => seated }));
+const setClock = (host: boolean, guest: boolean) =>
+    act(() => h.snapCb?.({ exists: () => true, data: () => ({ clockSync: { host, guest } }) }));
+
+test("status: no role is Preparing", () => {
+    render(<RoomContent roomId="abc" />);
+    expect(lastStatus()).toEqual(["waiting", "Preparing the photobooth", "info"]);
+});
+
+test("status: host before Continue is Preparing", () => {
+    h.seat.mockReturnValue("host");
+    render(<RoomContent roomId="abc" />);
+    expect(lastStatus()).toEqual(["waiting", "Preparing the photobooth", "info"]);
+});
+
+test("status: host with empty other seat waits for guest", () => {
+    h.seat.mockReturnValue("host");
+    render(<RoomContent roomId="abc" />);
+    clickContinue();
+    setSeated(false);
+    expect(lastStatus()).toEqual(["waiting", "Waiting for guest", "info"]);
+});
+
+test("status: host with empty seat and disconnected peer warns", () => {
+    h.seat.mockReturnValue("host");
+    h.ctx = makeCtx({ role: "host", peerStatus: "disconnected" });
+    render(<RoomContent roomId="abc" />);
+    clickContinue();
+    setSeated(false);
+    expect(lastStatus()).toEqual([
+        "waiting",
+        "Other user has been disconnected. Waiting for the guest to join",
+        "warning",
+    ]);
+});
+
+test("status: host with seated guest not connected says guest is choosing", () => {
+    h.seat.mockReturnValue("host");
+    render(<RoomContent roomId="abc" />);
+    clickContinue();
+    setSeated(true);
+    expect(lastStatus()).toEqual(["waiting", "Guest is choosing photobooth strip", "info"]);
+});
+
+test("status: host connected but clock not synced is Preparing", () => {
+    h.seat.mockReturnValue("host");
+    h.ctx = makeCtx({ role: "host", peerStatus: "connected" });
+    render(<RoomContent roomId="abc" />);
+    clickContinue();
+    setSeated(true);
+    expect(lastStatus()).toEqual(["waiting", "Preparing the photobooth", "info"]);
+});
+
+test("status: guest is Joining, or warns when disconnected", () => {
+    h.seat.mockReturnValue("guest");
+    h.ctx = makeCtx({ role: "guest", peerStatus: "waiting" });
+    const { rerender } = render(<RoomContent roomId="abc" />);
+    expect(lastStatus()).toEqual(["waiting", "Joining photobooth", "info"]);
+    h.ctx = makeCtx({ role: "guest", peerStatus: "disconnected" });
+    rerender(<RoomContent roomId="abc" />);
+    expect(lastStatus()).toEqual([
+        "waiting",
+        "Other user has been disconnected. Waiting for them to reconnect",
+        "warning",
+    ]);
+});
+
+test("status toast is dismissed once capture is possible and on unmount", () => {
+    h.seat.mockReturnValue("host");
+    h.ctx = makeCtx({ role: "host", peerStatus: "connected" });
+    const { unmount } = render(<RoomContent roomId="abc" />);
+    clickContinue();
+    h.toast.dismiss.mockClear();
+    setClock(true, true);
+    expect(h.toast.dismiss).toHaveBeenCalledWith("waiting");
+    h.toast.dismiss.mockClear();
+    unmount();
+    expect(h.toast.dismiss).toHaveBeenCalledWith("waiting");
 });
 
 test("shows the strip picker first without mounting the webcam", async () => {

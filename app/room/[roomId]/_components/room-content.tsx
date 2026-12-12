@@ -9,7 +9,8 @@ import { generatePhotoboothStrip, readStoredStripDesign } from "../../../../comp
 import { captureScreenshot } from "@/helper/utils";
 import { deleteField, doc, onSnapshot, runTransaction, serverTimestamp, Timestamp, updateDoc } from "firebase/firestore";
 import { useServerClock } from "@/helper/useServerClock";
-import { db } from "@/lib/firebase";
+import { onValue, ref } from "firebase/database";
+import { db, rtdb } from "@/lib/firebase";
 import { useCaptureSync } from "@/helper/useCaptureSync";
 import clsx from "clsx";
 import { LiaUndoAltSolid } from "react-icons/lia";
@@ -77,6 +78,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
     const [stripConfirmed, setStripConfirmed] = React.useState<boolean>(images.length > 0);
     const [generatedStrip, setGeneratedStrip] = React.useState<string | null>(null);
     const [clockSync, setClockSync] = React.useState<ClockSync | null>(null);
+    const [otherSeated, setOtherSeated] = React.useState<boolean>(false);
 
     const [localStream, setLocalStream] = React.useState<MediaStream | null>(null);
     const previousPeerStatus = React.useRef<PeerStatus>("waiting");
@@ -422,39 +424,76 @@ export default function RoomContent({ roomId }: RoomContentProps) {
 
         return () => {
             stop();
-            customToast.dismiss(TOAST_IDS.CONNECTION);
         };
     }, [roomId, role, localStream, start, stop]);
+
+    React.useEffect(() => {
+        if (!role) return;
+
+        const otherRole = role === "host" ? "guest" : "host";
+        const unsubscribe = onValue(
+            ref(rtdb, `rooms/${roomId}/${otherRole}`),
+            (snapshot) => setOtherSeated(snapshot.exists()),
+            (error) => console.error("SEAT LISTENER ERROR", error)
+        );
+
+        return () => {
+            unsubscribe();
+            setOtherSeated(false);
+        };
+    }, [roomId, role]);
 
     React.useEffect(() => {
         const previous = previousPeerStatus.current;
         previousPeerStatus.current = peerStatus;
 
-        if (peerStatus === "disconnected") {
-            customToast.warning("Your partner got disconnected. Waiting for them to reconnect", {
-                toastId: TOAST_IDS.CONNECTION,
-                autoClose: false
-            });
-        } else if (peerStatus === "connected" && previous === "disconnected") {
-            customToast.dismiss(TOAST_IDS.CONNECTION);
-            customToast.success("Your partner reconnected", {
+        if (peerStatus === "connected" && previous === "disconnected") {
+            customToast.success("Other user reconnected", {
                 toastId: TOAST_IDS.RECONNECT,
                 autoClose: 3000
             });
         }
     }, [peerStatus]);
 
+    const showStatus = !canCapture && !generatedStrip;
+    let statusType: "info" | "warning" = "info";
+    let statusMessage = "Preparing the photobooth";
+
+    if (role === "guest") {
+        if (peerStatus === "disconnected") {
+            statusType = "warning";
+            statusMessage = "Other user has been disconnected. Waiting for them to reconnect";
+        } else {
+            statusMessage = "Joining photobooth";
+        }
+    } else if (role === "host" && stripConfirmed) {
+        if (!otherSeated) {
+            if (peerStatus === "disconnected") {
+                statusType = "warning";
+                statusMessage = "Other user has been disconnected. Waiting for the guest to join";
+            } else {
+                statusMessage = "Waiting for guest";
+            }
+        } else if (peerStatus !== "connected") {
+            statusMessage = "Guest is choosing photobooth strip";
+        }
+    }
+
     React.useEffect(() => {
-        if (!canCapture){
-            customToast.info("Preparing the photobooth", {
-                toastId:TOAST_IDS.WAITING,
+        if (showStatus) {
+            customToast.update(TOAST_IDS.WAITING, statusMessage, statusType, {
                 autoClose: false
             });
         } else {
             customToast.dismiss(TOAST_IDS.WAITING);
         }
+    }, [showStatus, statusMessage, statusType]);
 
-    }, [canCapture]);
+    React.useEffect(() => {
+        return () => {
+            customToast.dismiss(TOAST_IDS.WAITING);
+        };
+    }, []);
 
     React.useEffect(() => {
         const video = videoRef.current;

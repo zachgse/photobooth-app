@@ -28,7 +28,7 @@
 
 ## Joining a room
 
-Both people are equal participants. The UI never says host or guest. In the code, the two seats are still called `host` and `guest`. They only decide which tab sends the WebRTC offer (`host`) and which answers (`guest`), and they key `clockSync` and `captures`.
+Both people are equal participants. The two seats are called `host` and `guest`. The UI names them only in the status toast (see "Status toast"). Otherwise they only decide which tab sends the WebRTC offer (`host`) and which answers (`guest`), and they key `clockSync` and `captures`.
 
 1. Someone clicks Start. `app/page.tsx` creates `rooms/{roomId}` with `createdAt` and opens `/room/{roomId}`.
 2. The other person enters the code. The room is checked and the same page opens.
@@ -59,7 +59,24 @@ Starting a negotiation closes the previous peer connection and unsubscribes its 
 - A participant leaves and someone else joins: the newcomer takes the free seat, whichever it is.
 - Network drop: when the connection state becomes `failed`, the host negotiates again with the same guest.
 
-`peerStatus` is `waiting` until the first connection, then `connected` or `disconnected`. While disconnected, `remoteStream` is `null`, the remote video shows the waiting placeholder, the capture buttons hide, and `room-content.tsx` shows a warning toast. When the peers connect again, a success toast replaces it.
+`peerStatus` is `waiting` until the first connection, then `connected` or `disconnected`. While disconnected, `remoteStream` is `null`, the remote video shows the waiting placeholder, the capture buttons hide, and the status toast shows a disconnect warning. When the peers connect again, an "Other user reconnected" toast shows.
+
+## Status toast
+
+`room-content.tsx` shows one status toast (`TOAST_IDS.WAITING`) while `canCapture` is false and no strip is generated. It changes the text in place with `customToast.update`. Once the role is known, it watches the other seat in the Realtime Database (`otherSeated`).
+
+| Who | State | Message |
+| --- | --- | --- |
+| Anyone | No role yet | Preparing the photobooth |
+| Host | Has not clicked Continue | Preparing the photobooth |
+| Host | Other seat empty | Waiting for guest |
+| Host | Other seat empty, `peerStatus` is `disconnected` | Other user has been disconnected. Waiting for the guest to join (warning) |
+| Host | Other seat taken, not connected | Guest is choosing photobooth strip |
+| Host | Connected, clocks not synced | Preparing the photobooth |
+| Guest | `peerStatus` is `disconnected` | Other user has been disconnected. Waiting for them to reconnect (warning) |
+| Guest | Otherwise | Joining photobooth |
+
+"Guest is choosing photobooth strip" is inferred from the seat. It also covers the few seconds of connecting after the guest clicks Continue.
 
 ## Mute indicator
 
