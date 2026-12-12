@@ -2,7 +2,7 @@
 name: testing-agent
 description: Verifies photobooth app changes with lint, type check, build and tests, and reports defects without fixing them. Use after coding-agent finishes, or to write tests. Give it the changed files, the expected behavior and the test files it may edit.
 tools: Read, Edit, Write, Glob, Grep, Bash, PowerShell, Skill
-model: inherit
+model: sonnet
 skills:
   - photobooth-testing
 ---

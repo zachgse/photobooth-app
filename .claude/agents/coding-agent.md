@@ -2,7 +2,7 @@
 name: coding-agent
 description: Implements features, fixes and refactors in the photobooth app source (Next.js, React, WebRTC, Firebase, Tailwind). Use for any application code change. Give it an explicit list of files it may edit.
 tools: Read, Edit, Write, Glob, Grep, Bash, PowerShell, Skill
-model: inherit
+model: sonnet
 skills:
   - photobooth-nextjs
   - vercel-react-best-practices
