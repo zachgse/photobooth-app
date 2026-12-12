@@ -47,7 +47,7 @@ Starting a negotiation closes the previous peer connection and unsubscribes its 
 ## Reconnection
 
 - Guest reloads: it keeps its seat through the client ID in `sessionStorage`, writes a new `guestJoin`, and the host negotiates again.
-- Either side reloads: its photos come back from `sessionStorage`.
+- Either side reloads: its photos come back from `sessionStorage`, including photos still waiting for an outcome. `useCaptureSync` passes the outcomes already in `captures` from its first snapshot, so a restored photo whose capture is already decided is kept or dropped at once. Restored photos render only after hydration (`isHydrated` from `useSyncExternalStore`), so the first client render matches the server HTML.
 - Host reloads: the stored token makes it host again, and it negotiates with the `guestJoin` already in the room.
 - Host reopens the room in a new tab of the same browser: the token in `localStorage` makes it host. On another browser or device, the host opens the copied host link.
 - Network drop: when the connection state becomes `failed`, the host negotiates again with the same guest.
@@ -60,13 +60,22 @@ Both browsers take the photo at the same server time. No image is sent between t
 
 1. `useServerClock` reads `.info/connected` and `.info/serverTimeOffset`, and reports `isSynced` after 1.5 seconds without a change.
 2. Each side writes its state to `clockSync.{role}`. Buttons appear when both are `true` and `peerStatus` is `connected` (`canCapture`).
-3. Either user clicks Capture, which writes `captureEvent` with `captureAt` set 4 seconds ahead (`PHOTO_TIME`).
+3. Either user clicks Capture. A transaction writes `captureEvent` with `captureAt` set 4 seconds ahead (`PHOTO_TIME`), and deletes `captures` entries that are no longer needed: undecided or `failed` ones untouched for 10 minutes, and `ok` or `retaken` ones untouched for 24 hours. A tab ignores stored photos older than 24 hours, so a reload a day later starts with an empty strip.
 4. `useCaptureSync` sees the new event ID on both sides, counts down and calls `capturePhoto`.
-5. `capturePhoto` appends a `CapturedPair`, tagged with the capture event ID, to `images`. If either picture is missing, including when a video has no frame yet, it writes `captureFailEvent`. Both sides then remove the photo for that capture and show an error toast.
-6. Retake writes `retakeEvent`. The initiator removes its last photo directly, the other side removes it through the listener.
+5. Firestore decides each capture's outcome once, in `captures.{captureId}.result`, and both sides follow it.
+   - `capturePhoto` builds a `CapturedPair`, tagged with the capture event ID, and keeps it as pending.
+   - `reportSuccess` runs a transaction that sets `captures.{id}.{role}`. If the other role is already set, it also sets `result` to `ok`.
+   - If either picture is missing, including when a video has no frame yet, `reportFailure` runs a transaction that sets `result` to `failed`.
+   - If no outcome arrives within 5 seconds (`CONFIRM_TIMEOUT`), the side with the pending pair calls `reportFailure`. It retries if the call throws. This covers a partner that reloaded during the countdown or went offline. A pair pending for 24 hours (`SESSION_TTL`) is dropped locally with no write, because its `ok` entry may already be pruned.
+   - Both transactions do nothing once `result` is set, so a late success cannot turn `failed` into `ok`.
+   - `useCaptureSync` reports each new outcome through `onCaptureResult`. On `ok` the pending pair joins `images`. On `failed` it is dropped and an error toast shows.
+   - After applying an outcome, `acknowledgeResult` sets `captures.{id}.seen.{role}` in a transaction, only if the entry still holds that outcome. The second side to acknowledge deletes the entry.
+6. Retake is an outcome too. `retakeCapture` changes the last photo's `result` from `ok` to `retaken` and clears `seen`, or recreates the entry as `retaken` if it was already deleted. The initiator removes the photo directly. Both sides then drop it through `onCaptureResult`, show the retake toast and acknowledge again. A photo without a `captureId` is removed locally only.
 7. At 4 photos, `handleGenerate` builds the strip and `GeneratedPhoto` replaces the session view.
 
-`useCaptureSync` records the event IDs in its first snapshot without acting on them, so old events do not replay on join.
+`useCaptureSync` reports a result again whenever it changes for the same ID, such as `ok` to `retaken`.
+
+`useCaptureSync` does not subscribe until the seat role is known. It records the `captureEvent` ID in its first snapshot without acting on it, so an old capture does not replay on join. It does pass on the outcomes in `captures`, with `initial` set to `true`. This is how a tab that reloaded applies every retake and result it missed. An ID that is not pending or shown is only recorded.
 
 ## Things to preserve
 

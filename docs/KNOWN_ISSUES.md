@@ -6,9 +6,6 @@ Found by reading the code on 2026-12-12. None were reproduced in a live two-pers
 
 - **No TURN server.** Users behind strict NATs may not connect.
 - **Candidate cleanup is capped at 500 documents.** One Firestore batch deletes at most 500 documents. A room that already holds more fails one cleanup with a console error, and the connection still proceeds. `context/RTCContext.tsx`
-- **A capture during a reload can still drift.** If a user reloads while a countdown runs, only the partner takes that photo.
-- **Restored photos may cause a hydration warning.** `images` is read from `sessionStorage` during the first render, so after a reload with photos the client markup differs from the server HTML. Not yet observed. `app/room/[roomId]/_components/room-content.tsx`
-- **A failed `captureFailEvent` write still drifts.** If the write is rejected, for example offline, the partner keeps its photo.
 - **The host token is checked only in the browser.** With no authentication and no rules in this repository, anyone can write `rooms/{roomId}/host` directly with the Firebase SDK. Anyone given the host link can take the host seat. A host who loses the link and clears the browser cannot host that room again. `app/room/[roomId]/_components/room-content.tsx`
 - **Rooms created before the host token have no host.** Without `hostTokenHash`, every visitor resolves to guest.
 

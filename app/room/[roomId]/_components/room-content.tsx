@@ -6,7 +6,7 @@ import { useRTC, type PeerStatus } from "@/context/RTCContext";
 import { Timer } from "../../../../components/timer";
 import { generatePhotoboothStrip } from "../../../../components/photobooth-strip";
 import { captureScreenshot, hashToken } from "@/helper/utils";
-import { doc, getDoc, onSnapshot, updateDoc } from "firebase/firestore";
+import { deleteField, doc, getDoc, onSnapshot, runTransaction, serverTimestamp, Timestamp, updateDoc } from "firebase/firestore";
 import { useServerClock } from "@/helper/useServerClock";
 import { db } from "@/lib/firebase";
 import { useCaptureSync } from "@/helper/useCaptureSync";
@@ -34,6 +34,22 @@ interface ClockSync {
 }
 
 const PHOTO_TIME = 4000;
+const CONFIRM_TIMEOUT = 5000;
+const CAPTURE_PRUNE_AGE = 10 * 60 * 1000;
+
+const SESSION_TTL = 24 * 60 * 60 * 1000;
+
+const subscribe = () => () => {};
+
+const isSessionExpired = (roomId: string) => {
+    const stored = sessionStorage.getItem(`photobooth-saved-at-${roomId}`);
+
+    if (stored === null) return false;
+
+    const savedAt = Number(stored);
+
+    return !Number.isFinite(savedAt) || savedAt < Date.now() - SESSION_TTL;
+};
 
 export default function RoomContent({ roomId }: RoomContentProps) {
     const roomRef = doc(db, "rooms", roomId);
@@ -51,7 +67,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
 
         try {
             const stored = sessionStorage.getItem(`photobooth-photos-${roomId}`);
-            const parsed = stored ? JSON.parse(stored) : [];
+            const parsed = stored && !isSessionExpired(roomId) ? JSON.parse(stored) : [];
             return Array.isArray(parsed) ? parsed : [];
         } catch (error) {
             console.error("PHOTOS RESTORE ERROR", error);
@@ -65,7 +81,12 @@ export default function RoomContent({ roomId }: RoomContentProps) {
     const [desiredRole, setDesiredRole] = React.useState<"host" | "guest" | null>(null);
     const [hostToken, setHostToken] = React.useState<string | null>(null);
     const previousPeerStatus = React.useRef<PeerStatus>("waiting");
+    const okCaptureIds = React.useRef<Set<string>>(new Set());
     const failedCaptureIds = React.useRef<Set<string>>(new Set());
+    const pendingCaptures = React.useRef<Map<string, { pair: CapturedPair, timeout: ReturnType<typeof setTimeout>, since: number }>>(new Map());
+
+    const isHydrated = React.useSyncExternalStore(subscribe, () => true, () => false);
+    const visibleImages = isHydrated ? images : [];
 
     const role = useRoomSeat(roomId, desiredRole);
     const peerStatus = context?.peerStatus ?? "waiting";
@@ -100,13 +121,165 @@ export default function RoomContent({ roomId }: RoomContentProps) {
 
         if (serverNow === null) return;
 
-        await updateDoc(roomRef, {
-            captureEvent: {
-                id: crypto.randomUUID(),
-                captureAt: serverNow + PHOTO_TIME
-            }
+        await runTransaction(db, async (transaction) => {
+            const snapshot = await transaction.get(roomRef);
+            const captures = snapshot.data()?.captures ?? {};
+            const cutoff = serverNow - CAPTURE_PRUNE_AGE;
+            const stale: Record<string, ReturnType<typeof deleteField>> = {};
+
+            Object.entries(captures).forEach(([id, entry]) => {
+                const value = entry as { updatedAt?: unknown; result?: unknown } | undefined;
+                const updatedAt = value?.updatedAt;
+
+                const decided = value?.result === "ok" || value?.result === "retaken";
+                const limit = decided ? serverNow - SESSION_TTL : cutoff;
+
+                if (!(updatedAt instanceof Timestamp) || updatedAt.toMillis() < limit) {
+                    stale[`captures.${id}`] = deleteField();
+                }
+            });
+
+            transaction.update(roomRef, {
+                captureEvent: {
+                    id: crypto.randomUUID(),
+                    captureAt: serverNow + PHOTO_TIME
+                },
+                ...stale
+            });
         });
     };
+
+    const persistPending = React.useCallback(() => {
+        try {
+            const pairs = Array.from(pendingCaptures.current.values()).map((entry) => entry.pair);
+            sessionStorage.setItem(`photobooth-pending-${roomId}`, JSON.stringify(pairs));
+            sessionStorage.setItem(`photobooth-saved-at-${roomId}`, String(Date.now()));
+        } catch (error) {
+            console.error("PENDING SAVE ERROR", error);
+        }
+    }, [roomId]);
+
+    const reportSuccess = React.useCallback(async (captureId: string) => {
+        if (!role) return;
+
+        const otherRole = role === "host" ? "guest" : "host";
+        const captureRef = doc(db, "rooms", roomId);
+
+        await runTransaction(db, async (transaction) => {
+            const snapshot = await transaction.get(captureRef);
+            const entry = snapshot.data()?.captures?.[captureId];
+
+            if (entry?.result) return;
+
+            transaction.update(captureRef, {
+                [`captures.${captureId}.${role}`]: true,
+                ...(entry?.[otherRole] ? { [`captures.${captureId}.result`]: "ok" } : {}),
+                [`captures.${captureId}.updatedAt`]: serverTimestamp()
+            });
+        });
+    }, [roomId, role]);
+
+    const reportFailure = React.useCallback(async (captureId: string) => {
+        const captureRef = doc(db, "rooms", roomId);
+
+        await runTransaction(db, async (transaction) => {
+            const snapshot = await transaction.get(captureRef);
+
+            if (snapshot.data()?.captures?.[captureId]?.result) return;
+
+            transaction.update(captureRef, {
+                [`captures.${captureId}.result`]: "failed",
+                [`captures.${captureId}.updatedAt`]: serverTimestamp()
+            });
+        });
+    }, [roomId]);
+
+    const retakeCapture = React.useCallback(async (captureId: string) => {
+        const captureRef = doc(db, "rooms", roomId);
+
+        await runTransaction(db, async (transaction) => {
+            const snapshot = await transaction.get(captureRef);
+            const entry = snapshot.data()?.captures?.[captureId];
+
+            if (!entry) {
+                transaction.update(captureRef, {
+                    [`captures.${captureId}`]: { result: "retaken", updatedAt: serverTimestamp() }
+                });
+                return;
+            }
+
+            if (entry.result !== "ok") return;
+
+            transaction.update(captureRef, {
+                [`captures.${captureId}.result`]: "retaken",
+                [`captures.${captureId}.seen`]: deleteField(),
+                [`captures.${captureId}.updatedAt`]: serverTimestamp()
+            });
+        });
+    }, [roomId]);
+
+    const acknowledgeResult = React.useCallback(async (captureId: string, result: "ok" | "failed" | "retaken") => {
+        if (!role) return;
+
+        const otherRole = role === "host" ? "guest" : "host";
+        const captureRef = doc(db, "rooms", roomId);
+
+        await runTransaction(db, async (transaction) => {
+            const snapshot = await transaction.get(captureRef);
+            const entry = snapshot.data()?.captures?.[captureId];
+
+            if (!entry || entry.result !== result) return;
+
+            if (entry.seen?.[otherRole]) {
+                transaction.update(captureRef, {
+                    [`captures.${captureId}`]: deleteField()
+                });
+                return;
+            }
+
+            transaction.update(captureRef, {
+                [`captures.${captureId}.seen.${role}`]: true,
+                [`captures.${captureId}.updatedAt`]: serverTimestamp()
+            });
+        });
+    }, [roomId, role]);
+
+    const addPending = React.useCallback((captureId: string, pair: CapturedPair) => {
+        const arm = () => setTimeout(async () => {
+            const current = pendingCaptures.current.get(captureId);
+
+            if (!current) return;
+
+            if (Date.now() - current.since >= SESSION_TTL) {
+                clearTimeout(current.timeout);
+                pendingCaptures.current.delete(captureId);
+                persistPending();
+                return;
+            }
+
+            try {
+                await reportFailure(captureId);
+            } catch (error) {
+                console.error("CAPTURE FAIL WRITE ERROR", error);
+
+                const entry = pendingCaptures.current.get(captureId);
+
+                if (entry) {
+                    clearTimeout(entry.timeout);
+                    entry.timeout = arm();
+                }
+            }
+        }, CONFIRM_TIMEOUT);
+
+        const existing = pendingCaptures.current.get(captureId);
+
+        if (existing) {
+            clearTimeout(existing.timeout);
+        }
+
+        pendingCaptures.current.set(captureId, { pair, timeout: arm(), since: existing?.since ?? Date.now() });
+        persistPending();
+    }, [reportFailure, persistPending]);
 
     const capturePhoto = React.useCallback(async (captureId: string) => {
         const video = videoRef.current;
@@ -114,54 +287,109 @@ export default function RoomContent({ roomId }: RoomContentProps) {
         const remotePic = captureScreenshot(video);
 
         if (!localPic || !remotePic) {
-            failedCaptureIds.current.add(captureId);
+            if (failedCaptureIds.current.has(captureId) || okCaptureIds.current.has(captureId)) return;
 
-            await updateDoc(doc(db, "rooms", roomId), {
-                captureFailEvent: {
-                    id: crypto.randomUUID(),
-                    captureId
-                }
-            });
+            try {
+                await reportFailure(captureId);
+            } catch (error) {
+                console.error("CAPTURE FAIL WRITE ERROR", error);
+            }
             return;
         }
 
         if (failedCaptureIds.current.has(captureId)) return;
 
-        setImages((prev) => [
-            ...prev,
-            {
-                localPic,
-                remotePic,
-                captureId
-            }
-        ]);
-    }, [roomId]);
+        if (!role) return;
 
-    const applyCaptureFail = React.useCallback((captureId: string) => {
+        const pair: CapturedPair = {
+            localPic,
+            remotePic,
+            captureId
+        };
+
+        if (okCaptureIds.current.has(captureId)) {
+            setImages((prev) => [...prev, pair]);
+            return;
+        }
+
+        addPending(captureId, pair);
+
+        try {
+            await reportSuccess(captureId);
+        } catch (error) {
+            console.error("CAPTURE CONFIRM WRITE ERROR", error);
+        }
+    }, [role, addPending, reportSuccess, reportFailure]);
+
+    const applyCaptureResult = React.useCallback((captureId: string, result: "ok" | "failed" | "retaken", initial: boolean) => {
+        const pending = pendingCaptures.current.get(captureId);
+
+        if (pending) {
+            clearTimeout(pending.timeout);
+            pendingCaptures.current.delete(captureId);
+            persistPending();
+        }
+
+        acknowledgeResult(captureId, result).catch((error) => {
+            console.error("CAPTURE ACK WRITE ERROR", error);
+        });
+
+        if (result === "ok") {
+            okCaptureIds.current.add(captureId);
+
+            if (pending) {
+                setImages((prev) => [...prev, pending.pair]);
+            }
+
+            return;
+        }
+
         failedCaptureIds.current.add(captureId);
+        okCaptureIds.current.delete(captureId);
+
         setImages((prev) => prev.filter((image) => image.captureId !== captureId));
 
-        customToast.error("Capture failed, please try again", {
-            toastId: TOAST_IDS.CAPTURE,
-            autoClose: 3000
-        });
-    }, []);
+        if (result === "retaken") {
+            if (!initial) {
+                customToast.success("Retake previous photo",{
+                    toastId:TOAST_IDS.RETAKE,
+                    autoClose:2000
+                });
+            }
 
-    const applyRetake = React.useCallback(() => {
-        setImages((prev) => prev.slice(0, -1));
-    }, []);
+            return;
+        }
+
+        if (!initial || pending) {
+            customToast.error("Capture failed, please try again", {
+                toastId: TOAST_IDS.CAPTURE,
+                autoClose: 3000
+            });
+        }
+    }, [persistPending, acknowledgeResult]);
 
     const handleRetake = async () => {
         if (!role || images.length < 1 || loading) return;
 
-        await updateDoc(roomRef, {
-            retakeEvent: {
-                id: crypto.randomUUID(),
-                initiatedBy: role
-            }
-        });
+        const captureId = images[images.length - 1]?.captureId;
 
-        applyRetake();
+        if (!captureId) {
+            setImages((prev) => prev.slice(0, -1));
+            return;
+        }
+
+        try {
+            await retakeCapture(captureId);
+        } catch (error) {
+            console.error("RETAKE WRITE ERROR", error);
+            customToast.error("Could not retake, please try again", {
+                toastId: TOAST_IDS.RETAKE,
+                autoClose: 3000
+            });
+            return;
+        }
+
+        setImages((prev) => prev.filter((image) => image.captureId !== captureId));
     };
 
     const handleGenerate = async (photos: CapturedPair[]) => {
@@ -332,10 +560,49 @@ export default function RoomContent({ roomId }: RoomContentProps) {
     React.useEffect(() => {
         try {
             sessionStorage.setItem(`photobooth-photos-${roomId}`, JSON.stringify(images));
+
+            if (images.length > 0) {
+                sessionStorage.setItem(`photobooth-saved-at-${roomId}`, String(Date.now()));
+            }
         } catch (error) {
             console.error("PHOTOS SAVE ERROR", error);
         }
     }, [roomId, images]);
+
+    React.useEffect(() => {
+        try {
+            const stored = sessionStorage.getItem(`photobooth-pending-${roomId}`);
+            const expired = isSessionExpired(roomId);
+            if (stored && expired) {
+                sessionStorage.removeItem(`photobooth-pending-${roomId}`);
+                sessionStorage.removeItem(`photobooth-saved-at-${roomId}`);
+            }
+            const parsed = stored && !expired ? JSON.parse(stored) : [];
+            const pairs: CapturedPair[] = Array.isArray(parsed) ? parsed : [];
+
+            pairs.forEach((pair) => {
+                if (!pair?.captureId || failedCaptureIds.current.has(pair.captureId)) return;
+                if (pendingCaptures.current.has(pair.captureId)) return;
+
+                addPending(pair.captureId, pair);
+
+                if (okCaptureIds.current.has(pair.captureId)) {
+                    applyCaptureResult(pair.captureId, "ok", true);
+                }
+            });
+        } catch (error) {
+            console.error("PENDING RESTORE ERROR", error);
+        }
+    }, [roomId, addPending, applyCaptureResult]);
+
+    React.useEffect(() => {
+        const pending = pendingCaptures.current;
+
+        return () => {
+            pending.forEach((entry) => clearTimeout(entry.timeout));
+            pending.clear();
+        };
+    }, []);
 
     React.useEffect(() => {
         if (images.length === 4) {
@@ -345,13 +612,12 @@ export default function RoomContent({ roomId }: RoomContentProps) {
 
     useCaptureSync({
         roomId,
-        role: role ?? "guest",
+        role,
         getServerTime,
         capture: capturePhoto,
         onCountdownChange: setTime,
-        onRetake: applyRetake,
         onLoading: setLoading,
-        onCaptureFail: applyCaptureFail
+        onCaptureResult: applyCaptureResult
     });
 
     return (
@@ -388,7 +654,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
                     {time !== null && <Timer time={time} />}
                 </div>
 
-                {images.length >= 1 && (
+                {visibleImages.length >= 1 && (
                     <div className="
                         relative
                         w-full
@@ -404,7 +670,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
                         md:top-1/2
                         md:-translate-y-1/2
                     ">
-                        {images.map((image, i) => (
+                        {visibleImages.map((image, i) => (
                             <div
                                 key={i}
                                 className="flex flex-col gap-1 items-center justify-center"
@@ -435,10 +701,10 @@ export default function RoomContent({ roomId }: RoomContentProps) {
                     <div className="grid md:grid-cols-3 grid-cols-1 gap-4">
                         <button
                             onClick={handleRetake}
-                            disabled={images.length < 1 || loading}
+                            disabled={visibleImages.length < 1 || loading}
                             className={clsx(
                                 "md:order-1 order-2 bg-white border border-black px-12 py-4 rounded-lg flex items-center justify-center gap-2",
-                                images.length < 1 || loading
+                                visibleImages.length < 1 || loading
                                     ? "opacity-70 cursor-not-allowed"
                                     : "cursor-pointer"
                             )}

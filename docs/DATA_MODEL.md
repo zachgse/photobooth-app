@@ -13,8 +13,15 @@
 | `answer` | `{ sdp, type, sessionId }` | Guest, `RTCContext.tsx` | Host |
 | `clockSync` | `{ host: boolean, guest: boolean }` | `room-content.tsx` | `room-content.tsx` |
 | `captureEvent` | `{ id, captureAt }`, server time in milliseconds | `room-content.tsx` | `useCaptureSync.ts` |
-| `retakeEvent` | `{ id, initiatedBy: "host" \| "guest" }` | `room-content.tsx` | `useCaptureSync.ts` |
-| `captureFailEvent` | `{ id, captureId }`, where `captureId` is the failed `captureEvent.id` | `room-content.tsx`, on the side whose capture failed | `useCaptureSync.ts` |
+| `captures` | Map of `captureEvent.id` to `{ host?: true, guest?: true, result?: "ok" \| "failed" \| "retaken", seen?: { host?: true, guest?: true }, updatedAt }` | `room-content.tsx`: `reportSuccess`, `reportFailure`, `retakeCapture`, `acknowledgeResult`, `handleCapture` | `useCaptureSync.ts` |
+
+How a `captures` entry changes:
+
+- `result` is set once, in a transaction. The only later change is from `ok` to `retaken`, which also clears `seen`.
+- Each side sets `seen.{role}` once it applies the current result, and the second side deletes the entry.
+- Every write sets `updatedAt` to the server timestamp. `handleCapture` deletes undecided and `failed` entries whose `updatedAt` is missing or more than 10 minutes old. It deletes `ok` and `retaken` entries only after 24 hours (`SESSION_TTL`). A tab ignores its stored photos after the same 24 hours, so no tab still needs those entries.
+
+`retakeEvent` and the other legacy fields (`captureConfirm`, `captureFailEvent`) are no longer written or read. Old room documents may still hold them.
 
 ## Firestore: ICE candidate subcollections
 
@@ -37,6 +44,8 @@ Per tab, keyed by room.
 | --- | --- |
 | `photobooth-client-{roomId}` | UUID that identifies this tab for its room seat |
 | `photobooth-photos-{roomId}` | JSON array of `CapturedPair`, restored after a reload |
+| `photobooth-saved-at-{roomId}` | Time in milliseconds of the last save of photos or pending photos. Stored data older than 24 hours, or with an invalid value, is not restored. A missing key counts as fresh, and the next save stamps it. When expired, the pending list and this key are removed |
+| `photobooth-pending-{roomId}` | JSON array of `CapturedPair` still waiting for an outcome in `captures`, restored after a reload with a fresh timeout |
 
 ## localStorage
 
