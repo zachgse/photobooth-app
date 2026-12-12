@@ -1,0 +1,183 @@
+DIGITAL PHOTOBOOTH - PROJECT EXPLANATION
+========================================
+
+Two people join the same room from different devices, see and hear each other
+over a live video call, take 4 photos at exactly the same moment, and each
+download a photo strip with both faces on it.
+
+
+1. FEATURES
+-----------
+
+Rooms
+- Create a room with one click. The app gives it a short code of up to 6
+  uppercase letters and digits.
+- Join a room by typing its code or opening its link.
+- A room holds exactly two people. A third visitor is sent back to the home
+  page with a "room is full" message. A wrong code shows "room not found".
+
+Strip design picker
+- Before the camera starts, each person picks a strip design: classic, mint,
+  strawberry, chick, lavender or peach.
+- The choice is saved in the browser, so each person can pick a different
+  design. It is never sent to the server.
+
+Live video call
+- Both people see each other and themselves. Each person sees themselves on
+  the left, and both videos are mirrored like a mirror.
+- Audio is on. A mute button turns off your microphone, and a muted
+  microphone icon appears on your tile and on your partner's screen.
+
+Synchronized capture
+- Either person clicks Capture. Both screens count down together and take the
+  photo at the same instant, using the server's clock instead of each
+  device's own clock.
+- No photo is sent between the two browsers. Each browser photographs its own
+  camera and its copy of the partner's video.
+- If either side fails to get a picture, both sides drop that photo and show
+  an error, so the two strips always match.
+- Retake removes the last photo on both sides.
+
+Photo strip
+- After 4 photos, the app draws a 600x1800 strip in the chosen design and
+  plays a printer animation.
+- A download button saves the strip as a PNG. Photos and strips are never
+  uploaded anywhere.
+
+Reliability
+- Reloading the page keeps your seat and your photos (kept for 24 hours).
+- If the connection drops, the app reconnects on its own and shows
+  "disconnected" and "reconnected" messages.
+- A status message tells each person what is happening: preparing, waiting
+  for the guest, the guest is choosing a strip, joining, or disconnected.
+- When a direct connection between the two devices is blocked (strict Wi-Fi,
+  mobile networks), video is relayed through Cloudflare's TURN server.
+
+
+2. TECH STACK
+-------------
+
+Frontend
+- Next.js 16 (App Router) with React 19 and TypeScript
+- Tailwind CSS 4 for styling
+- motion for the printer animation
+- react-webcam for camera access
+- react-toastify for status and error messages
+- react-icons for icons
+
+Real-time and backend
+- WebRTC for the peer-to-peer video and audio call, plus a small data channel
+  that carries the mute state
+- Firebase Firestore for WebRTC signaling (offer, answer, ICE candidates) and
+  for capture events and their results
+- Firebase Realtime Database for the server clock and for the two room seats
+  (it frees a seat automatically when a tab closes)
+- Firebase Anonymous Auth, so only the tab that holds a seat can release it
+- Cloudflare TURN, called from a Next.js API route (/api/turn) so the secret
+  token stays on the server
+- Firebase security rules kept in the repository (database.rules.json,
+  firestore.rules) and deployed with the Firebase CLI
+
+Tooling
+- ESLint, TypeScript type check, Vitest with jsdom and React Testing Library
+
+
+3. HOW IT FLOWS
+---------------
+
+Step 1 - Home page
+  Person A clicks Start. A room document is created in Firestore and A goes to
+  /room/{code}. Person B types the code and goes to the same page. The server
+  checks the room exists before showing it.
+
+Step 2 - Taking a seat
+  Each tab signs in anonymously and claims one of two seats, "host" or
+  "guest", in the Realtime Database. The seat decides who starts the video
+  call. Otherwise both people are equal.
+
+Step 3 - Choose your strip
+  Each person picks a design and clicks Continue. Only then does the camera
+  turn on.
+
+Step 4 - Connecting the call
+  The app fetches TURN servers from /api/turn. The guest announces itself in
+  the room document, the host sends a WebRTC offer, the guest sends an
+  answer, and both exchange network candidates through Firestore. The video
+  then flows directly between the two devices, or through the TURN relay.
+
+Step 5 - Clock sync
+  Each side measures its offset from the server clock. When both are synced
+  and connected, the Capture button appears.
+
+Step 6 - Capture
+  Clicking Capture writes a capture event set 4 seconds in the future. Both
+  sides count down and take the picture at that server time. Each side
+  reports success or failure in Firestore. The first final result ("ok" or
+  "failed") wins and both sides follow it.
+
+Step 7 - The strip
+  At 4 photos, each browser draws its own strip in its own design and shows
+  the download screen.
+
+
+4. HOW THE PROJECT CHANGED OVER TIME
+------------------------------------
+
+Aug - Oct 2026: Starting out
+- Created from Create Next App.
+- Built the home page and the first Firestore calls to create and read rooms.
+
+Nov 2026: Building the core
+- Added the WebRTC context: offer from the host, answer from the guest,
+  roles, and a shared connection handler.
+- Added the countdown timer, screenshots and the first strip generator.
+- CHANGED: preview photos were first sent between browsers over a WebRTC data
+  channel. This was removed and replaced with a synchronized timer based on
+  the server clock, so each side captures its own copy instead.
+- Added retake for both users, server clock sync before capture, and Firestore
+  long polling to fix sync problems.
+- Added toast messages, UI polish, the background, the printer animation and
+  room existence checks.
+- Changed the strip design and added audio and a mute button.
+
+Dec 2026: Hardening and new features
+- Added project docs, agent instructions and Vitest. Upgraded Next.js to
+  16.4.6 and fixed dependency vulnerabilities.
+- Added reconnection: a participant can reload or drop and come back, with
+  disconnect and reconnect messages.
+- Fixed known issues: rooms are limited to two users, old ICE candidates are
+  cleaned up, photos stay in sync.
+- CHANGED: a host seat with a secret host link and a server-checked host token
+  was added, then replaced. Now host and guest are two equal seats that
+  anyone can take, protected by anonymous sign-in and security rules.
+- Made both strips stay identical across failures, retakes and reloads, using
+  a single result per capture in Firestore.
+- Added Firebase security rules and firebase.json to the repository.
+- Added the Cloudflare TURN relay, with a warning when it is unavailable.
+- Cleared all lint warnings.
+- Added mute indicators sent over a WebRTC data channel.
+- Added selectable strip designs.
+- Made the result screen fit the window, with the download button beside
+  the strip.
+- CHANGED: the strip picker moved from the home page to its own screen shown
+  before the camera starts.
+- Added role-specific status messages in the room.
+
+
+5. WHERE TO LOOK
+----------------
+
+app/page.tsx                                Home: create or join a room
+app/room/[roomId]/page.tsx                  Checks the room exists
+app/room/[roomId]/_components/room-content.tsx   The whole session screen
+app/room/[roomId]/_components/generated-photo.tsx Result and download screen
+app/api/turn/route.ts                       Fetches Cloudflare TURN credentials
+context/RTCContext.tsx                      WebRTC connection and signaling
+helper/useRoomSeat.ts                       Claims one of the two seats
+helper/useServerClock.ts                    Server clock offset
+helper/useCaptureSync.ts                    Countdown and capture results
+components/photobooth-strip.tsx             Draws the strip and its designs
+components/strip-design-picker.tsx          Design picker thumbnails
+lib/firebase.ts                             Firebase setup
+
+More detail is in docs/ARCHITECTURE.md and docs/DATA_MODEL.md.
