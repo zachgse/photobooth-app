@@ -15,6 +15,7 @@ import { LiaUndoAltSolid } from "react-icons/lia";
 import { FaCamera, FaMicrophone, FaMicrophoneSlash } from "react-icons/fa";
 import { customToast, TOAST_IDS } from "@/components/toast";
 import GeneratedPhoto from "./generated-photo";
+import { useGuestSeat } from "@/helper/useGuestSeat";
 
 interface RoomContentProps {
     roomId: string;
@@ -23,6 +24,7 @@ interface RoomContentProps {
 export interface CapturedPair {
     localPic: string;
     remotePic: string;
+    captureId?: string;
 }
 
 interface ClockSync {
@@ -42,7 +44,18 @@ export default function RoomContent({ roomId }: RoomContentProps) {
     const [isMuted,setIsMuted] = React.useState<boolean>(false);
     const [time, setTime] = React.useState<number | null>(null);
     const [loading, setLoading] = React.useState(false);
-    const [images, setImages] = React.useState<CapturedPair[]>([]);
+    const [images, setImages] = React.useState<CapturedPair[]>(() => {
+        if (typeof window === "undefined") return [];
+
+        try {
+            const stored = sessionStorage.getItem(`photobooth-photos-${roomId}`);
+            const parsed = stored ? JSON.parse(stored) : [];
+            return Array.isArray(parsed) ? parsed : [];
+        } catch (error) {
+            console.error("PHOTOS RESTORE ERROR", error);
+            return [];
+        }
+    });
     const [generatedStrip, setGeneratedStrip] = React.useState<string | null>(null);
     const [clockSync, setClockSync] = React.useState<ClockSync | null>(null);
 
@@ -54,6 +67,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
         return stored === "host" || stored === "guest" ? stored : null;
     });
     const previousPeerStatus = React.useRef<PeerStatus>("waiting");
+    const failedCaptureIds = React.useRef<Set<string>>(new Set());
 
     const role = context?.role ?? storedRole ?? "guest";
     const peerStatus = context?.peerStatus ?? "waiting";
@@ -61,6 +75,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
     const stop = context?.stop;
 
     const { isSynced, getServerTime } = useServerClock();
+    const seatClaimed = useGuestSeat(roomId, role === "guest");
 
     const canCapture =
         isSynced &&
@@ -95,20 +110,44 @@ export default function RoomContent({ roomId }: RoomContentProps) {
         });
     };
 
-    const capturePhoto = React.useCallback(async () => {
+    const capturePhoto = React.useCallback(async (captureId: string) => {
         const video = videoRef.current;
         const localPic = webcamRef.current?.getScreenshot();
         const remotePic = captureScreenshot(video);
-        if (!localPic || !remotePic) return;
+
+        if (!localPic || !remotePic) {
+            failedCaptureIds.current.add(captureId);
+
+            await updateDoc(doc(db, "rooms", roomId), {
+                captureFailEvent: {
+                    id: crypto.randomUUID(),
+                    captureId
+                }
+            });
+            return;
+        }
+
+        if (failedCaptureIds.current.has(captureId)) return;
 
         setImages((prev) => [
             ...prev,
             {
                 localPic,
-                remotePic
+                remotePic,
+                captureId
             }
         ]);
-    }, [getServerTime]);
+    }, [roomId]);
+
+    const applyCaptureFail = React.useCallback((captureId: string) => {
+        failedCaptureIds.current.add(captureId);
+        setImages((prev) => prev.filter((image) => image.captureId !== captureId));
+
+        customToast.error("Capture failed, please try again", {
+            toastId: TOAST_IDS.CAPTURE,
+            autoClose: 3000
+        });
+    }, []);
 
     const applyRetake = React.useCallback(() => {
         setImages((prev) => prev.slice(0, -1));
@@ -161,6 +200,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
 
     React.useEffect(() => {
         if (!localStream || !start || !stop) return;
+        if (role === "guest" && !seatClaimed) return;
 
         start(roomId, role, localStream);
 
@@ -168,7 +208,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
             stop();
             customToast.dismiss(TOAST_IDS.CONNECTION);
         };
-    }, [roomId, role, localStream, start, stop]);
+    }, [roomId, role, localStream, start, stop, seatClaimed]);
 
     React.useEffect(() => {
         const previous = previousPeerStatus.current;
@@ -245,6 +285,14 @@ export default function RoomContent({ roomId }: RoomContentProps) {
     }, [roomId]);
 
     React.useEffect(() => {
+        try {
+            sessionStorage.setItem(`photobooth-photos-${roomId}`, JSON.stringify(images));
+        } catch (error) {
+            console.error("PHOTOS SAVE ERROR", error);
+        }
+    }, [roomId, images]);
+
+    React.useEffect(() => {
         if (images.length === 4) {
             handleGenerate(images);
         }
@@ -257,7 +305,8 @@ export default function RoomContent({ roomId }: RoomContentProps) {
         capture: capturePhoto,
         onCountdownChange: setTime,
         onRetake: applyRetake,
-        onLoading: setLoading
+        onLoading: setLoading,
+        onCaptureFail: applyCaptureFail
     });
 
     return (

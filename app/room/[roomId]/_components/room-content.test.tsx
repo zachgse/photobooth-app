@@ -45,6 +45,7 @@ vi.mock("@/helper/useServerClock", () => ({
     useServerClock: () => ({ isSynced: true, getServerTime: () => 0 }),
 }));
 vi.mock("@/helper/useCaptureSync", () => ({ useCaptureSync: () => {} }));
+vi.mock("@/helper/useGuestSeat", () => ({ useGuestSeat: () => true }));
 vi.mock("@/helper/utils", () => ({ captureScreenshot: () => null }));
 vi.mock("../../../../components/timer", () => ({ Timer: () => null }));
 vi.mock("../../../../components/photobooth-strip", () => ({ generatePhotoboothStrip: vi.fn() }));

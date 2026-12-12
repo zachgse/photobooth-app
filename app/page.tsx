@@ -1,7 +1,7 @@
 "use client"
 
 import React from "react"
-import { setDoc,doc, getDoc } from "firebase/firestore"
+import { doc, getDoc, runTransaction } from "firebase/firestore"
 import { generateRoomId } from "@/helper/utils"
 import { db } from "@/lib/firebase"
 import { useRTC } from "../context/RTCContext"
@@ -19,12 +19,26 @@ export default function Index() {
                 toastId: TOAST_IDS.CREATE,
                 autoClose: false
             });
-            const roomId = generateRoomId();
-            const roomRef = doc(db, "rooms", roomId);
+            let roomId = "";
 
-            await setDoc(roomRef, {
-                createdAt: new Date(),
-            });
+            for (let attempt = 0; attempt < 5 && !roomId; attempt++) {
+                const candidateId = generateRoomId();
+                const roomRef = doc(db, "rooms", candidateId);
+
+                const created = await runTransaction(db, async (transaction) => {
+                    const roomSnap = await transaction.get(roomRef);
+                    if (roomSnap.exists()) return false;
+
+                    transaction.set(roomRef, {
+                        createdAt: new Date(),
+                    });
+                    return true;
+                });
+
+                if (created) roomId = candidateId;
+            }
+
+            if (!roomId) throw new Error("ROOM ID COLLISION");
 
             context?.setRole("host");
 
@@ -69,6 +83,12 @@ export default function Index() {
 
         if (error === "room-not-found") {
             customToast.error("Room does not exist!",{
+                toastId: TOAST_IDS.CREATE,
+                autoClose: 3000
+            });
+            router.replace("/");
+        } else if (error === "room-full") {
+            customToast.error("This room is full",{
                 toastId: TOAST_IDS.CREATE,
                 autoClose: 3000
             });

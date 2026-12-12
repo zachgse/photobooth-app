@@ -4,22 +4,22 @@ Found by reading the code on 2026-12-12. None were reproduced in a live two-pers
 
 ## Behavior
 
-- **Photos are lost on reload.** A user who reloads starts again at 0 photos while the partner keeps theirs, so the counts and strips no longer match.
-- **ICE candidate documents pile up.** The `offerCandidates` and `answerCandidates` subcollections are never cleaned, so they grow with every negotiation.
-- **Anyone with the room URL becomes the guest.** A third visitor writes a new `guestJoin` and takes over the connection from the current guest.
-- **Photo counts can drift apart.** If one side fails to capture, it skips the photo while the other side keeps it. `app/room/[roomId]/_components/room-content.tsx:93`
 - **No TURN server.** Users behind strict NATs may not connect.
-- **Room IDs are not checked for collisions.** A repeated ID overwrites the existing room. `app/page.tsx:22`
+- **Candidate cleanup is capped at 500 documents.** One Firestore batch deletes at most 500 documents. A room that already holds more fails one cleanup with a console error, and the connection still proceeds. `context/RTCContext.tsx`
+- **A capture during a reload can still drift.** If a user reloads while a countdown runs, only the partner takes that photo.
+- **Restored photos may cause a hydration warning.** `images` is read from `sessionStorage` during the first render, so after a reload with photos the client markup differs from the server HTML. Not yet observed. `app/room/[roomId]/_components/room-content.tsx`
+- **A failed `captureFailEvent` write still drifts.** If the write is rejected, for example offline, the partner keeps its photo.
+- **The host has no seat.** A host who closes the tab and opens the room URL in a new tab is treated as a guest, and is refused while a guest is present.
 
 ## Setup
 
-- **`env.example` has the wrong prefix.** It lists `NEXT_APP_FIREBASE_*`, but the code reads `NEXT_PUBLIC_FIREBASE_*`.
+- **Firebase rules are not in the repository.** Firestore must allow `delete` on `rooms/*/offerCandidates` and `rooms/*/answerCandidates`. The Realtime Database must allow reads and writes on `rooms/*/guest`. If they are denied, candidate cleanup or the guest seat fails with console errors.
 
 ## Lint baseline
 
-`npm run lint` reports 1 error and 7 warnings. `npm run build` and `npx tsc --noEmit` pass.
+`npm run lint` reports 1 error and 6 warnings. `npm run build` and `npx tsc --noEmit` pass.
 
 - Error: `react-hooks/set-state-in-effect` in the `images.length === 4` effect of `app/room/[roomId]/_components/room-content.tsx`
-- Warnings: hook dependencies (4), `<img>` usage (2), unused `accentColor` (1)
+- Warnings: hook dependencies (3), `<img>` usage (2), unused `accentColor` (1)
 
 New work must not add to this list.

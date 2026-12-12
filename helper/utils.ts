@@ -3,7 +3,7 @@ export function generateRoomId() {
 }
 
 export const captureScreenshot = (video: HTMLVideoElement | null) => {
-    if (!video) return;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
 
     const canvas = document.createElement("canvas");
 

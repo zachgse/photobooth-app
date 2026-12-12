@@ -13,6 +13,7 @@
 | `clockSync` | `{ host: boolean, guest: boolean }` | `room-content.tsx` | `room-content.tsx` |
 | `captureEvent` | `{ id, captureAt }`, server time in milliseconds | `room-content.tsx` | `useCaptureSync.ts` |
 | `retakeEvent` | `{ id, initiatedBy: "host" \| "guest" }` | `room-content.tsx` | `useCaptureSync.ts` |
+| `captureFailEvent` | `{ id, captureId }`, where `captureId` is the failed `captureEvent.id` | `room-content.tsx`, on the side whose capture failed | `useCaptureSync.ts` |
 
 ## Firestore: ICE candidate subcollections
 
@@ -21,15 +22,29 @@
 | `rooms/{roomId}/offerCandidates` | `{ candidate, sdpMid, sdpMLineIndex, usernameFragment, sessionId }`, auto ID | Host | Guest |
 | `rooms/{roomId}/answerCandidates` | Same shape | Guest | Host |
 
-Only candidates whose `sessionId` matches the current negotiation are applied. Candidate documents are never deleted.
+Only candidates whose `sessionId` matches the current negotiation are applied. Before each negotiation the host deletes every document in both collections. When a connection becomes `disconnected` or `failed`, each side deletes its own documents for that session. Deletes are best effort and log errors.
 
 Events are detected by a changed `id`, so every new event needs a fresh `crypto.randomUUID()`.
 
 Photos and strips are never uploaded. They exist only as data URLs in the browser.
 
+## sessionStorage
+
+Per tab, keyed by room.
+
+| Key | Value |
+| --- | --- |
+| `photobooth-role-{roomId}` | `host` or `guest` |
+| `photobooth-client-{roomId}` | UUID that identifies this tab for the guest seat |
+| `photobooth-photos-{roomId}` | JSON array of `CapturedPair`, restored after a reload |
+
 ## Realtime Database
 
-Used only for `.info/connected` and `.info/serverTimeOffset`. No app data is stored there.
+Used for `.info/connected` and `.info/serverTimeOffset`, and for the guest seat.
+
+| Path | Value | Written by |
+| --- | --- | --- |
+| `rooms/{roomId}/guest` | Client ID of the guest tab that holds the seat. Removed by `onDisconnect` or when the guest leaves | `helper/useGuestSeat.ts` |
 
 ## Security rules
 

@@ -17,14 +17,20 @@ interface RetakeEvent {
     initiatedBy: Role;
 }
 
+interface CaptureFailEvent {
+    id: string;
+    captureId: string;
+}
+
 interface Props {
     roomId: string;
     role: Role;
     getServerTime: () => number | null;
-    capture: () => void | Promise<void>;
+    capture: (captureId: string) => void | Promise<void>;
     onCountdownChange: (time: number | null) => void;
     onRetake: () => void | Promise<void>;
     onLoading: (value:boolean) => void;
+    onCaptureFail: (captureId: string) => void;
 }
 
 export function useCaptureSync({
@@ -34,16 +40,19 @@ export function useCaptureSync({
     capture,
     onCountdownChange,
     onRetake,
-    onLoading
+    onLoading,
+    onCaptureFail
 }: Props) {
     const lastCaptureId = useRef<string | null>(null);
     const lastRetakeId = useRef<string | null>(null);
+    const lastCaptureFailId = useRef<string | null>(null);
 
     const captureRef = useRef(capture);
     const serverTimeRef = useRef(getServerTime);
     const onCountdownRef = useRef(onCountdownChange);
     const onRetakeRef = useRef(onRetake);
     const onLoadingRef = useRef(onLoading);
+    const onCaptureFailRef = useRef(onCaptureFail);
 
     useEffect(() => {
         onCountdownRef.current = onCountdownChange;
@@ -66,6 +75,10 @@ export function useCaptureSync({
     }, [onLoading]);
 
     useEffect(() => {
+        onCaptureFailRef.current = onCaptureFail;
+    }, [onCaptureFail]);
+
+    useEffect(() => {
         const roomRef = doc(db, "rooms", roomId);
 
         let initialSnapshot = true;
@@ -86,6 +99,10 @@ export function useCaptureSync({
                     | RetakeEvent
                     | undefined;
 
+                const captureFailEvent = data?.captureFailEvent as
+                    | CaptureFailEvent
+                    | undefined;
+
                 if (initialSnapshot) {
                     if (event?.id) {
                         lastCaptureId.current = event.id;
@@ -93,6 +110,10 @@ export function useCaptureSync({
 
                     if (retakeEvent?.id) {
                         lastRetakeId.current = retakeEvent.id;
+                    }
+
+                    if (captureFailEvent?.id) {
+                        lastCaptureFailId.current = captureFailEvent.id;
                     }
 
                     initialSnapshot = false;
@@ -120,6 +141,15 @@ export function useCaptureSync({
                         toastId:TOAST_IDS.RETAKE,
                         autoClose:2000
                     });
+                }
+
+                if (
+                    captureFailEvent?.id &&
+                    captureFailEvent.id !== lastCaptureFailId.current
+                ) {
+                    lastCaptureFailId.current = captureFailEvent.id;
+
+                    onCaptureFailRef.current(captureFailEvent.captureId);
                 }
 
                 if (!event?.id || !event.captureAt) return;
@@ -167,7 +197,7 @@ export function useCaptureSync({
                         onCountdownRef.current(null);
 
                         void Promise.resolve(
-                            captureRef.current()
+                            captureRef.current(event.id)
                         ).catch(console.error);
                         onLoadingRef.current(false);
                         return;

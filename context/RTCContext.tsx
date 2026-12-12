@@ -1,6 +1,6 @@
 "use client"
 import { db } from "@/lib/firebase";
-import { addDoc, collection, doc, onSnapshot, updateDoc } from "firebase/firestore";
+import { addDoc, collection, doc, getDocs, onSnapshot, updateDoc, writeBatch } from "firebase/firestore";
 import React, { createContext,useContext } from "react";
 
 export type Role = "host" | "guest" | null;
@@ -35,6 +35,7 @@ export function RTCContextProvider({children}:{
     const hasConnectedRef = React.useRef(false);
     const lastGuestJoinRef = React.useRef<string|null>(null);
     const lastSessionRef = React.useRef<string|null>(null);
+    const negotiationCounterRef = React.useRef(0);
     const [remoteStream,setRemoteStream] = React.useState<MediaStream|null>(null);
     const [peerStatus,setPeerStatus] = React.useState<PeerStatus>("waiting");
     const [role,setRole] = React.useState<Role>(null);
@@ -58,6 +59,7 @@ export function RTCContextProvider({children}:{
         }
 
         closeNegotiation();
+        negotiationCounterRef.current++;
         hasConnectedRef.current = false;
         lastGuestJoinRef.current = null;
         lastSessionRef.current = null;
@@ -76,6 +78,22 @@ export function RTCContextProvider({children}:{
             if (hasConnectedRef.current) {
                 setPeerStatus("disconnected");
                 setRemoteStream(null);
+            }
+        };
+
+        const deleteCandidates = async (collectionName:string, sessionId?:string) => {
+            try {
+                const snapshot = await getDocs(collection(roomRef,collectionName));
+                const batch = writeBatch(db);
+
+                snapshot.docs.forEach((candidateDoc) => {
+                    if (sessionId && candidateDoc.data().sessionId !== sessionId) return;
+                    batch.delete(candidateDoc.ref);
+                });
+
+                await batch.commit();
+            } catch (error) {
+                console.error("ICE CANDIDATES DELETE ERROR", error);
             }
         };
 
@@ -173,6 +191,8 @@ export function RTCContextProvider({children}:{
                     setRemoteStream(negotiation.remoteStream);
                     setPeerStatus("connected");
                 } else if (state === "disconnected" || state === "failed") {
+                    deleteCandidates(localCollection,sessionId);
+
                     if (hasConnectedRef.current) {
                         setPeerStatus("disconnected");
                         setRemoteStream(null);
@@ -191,8 +211,17 @@ export function RTCContextProvider({children}:{
         };
 
         const negotiateHost = async (guestJoin:string) => {
+            const token = ++negotiationCounterRef.current;
+
             beginNegotiation();
             lastGuestJoinRef.current = guestJoin;
+
+            await Promise.all([
+                deleteCandidates("offerCandidates"),
+                deleteCandidates("answerCandidates")
+            ]);
+
+            if (token !== negotiationCounterRef.current) return;
 
             const sessionId = crypto.randomUUID();
             const negotiation = createNegotiation(sessionId,"offerCandidates");
