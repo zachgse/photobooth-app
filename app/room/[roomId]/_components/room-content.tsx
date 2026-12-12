@@ -288,7 +288,8 @@ export default function RoomContent({ roomId }: RoomContentProps) {
 
     const capturePhoto = React.useCallback(async (captureId: string) => {
         const video = videoRef.current;
-        const localPic = webcamRef.current?.getScreenshot();
+        const screenshot = webcamRef.current?.getScreenshot();
+        const localPic = screenshot && screenshot.startsWith("data:image/") ? screenshot : undefined;
         const remotePic = captureScreenshot(video);
 
         if (!localPic || !remotePic) {

@@ -550,7 +550,20 @@ export async function generatePhotoboothStrip({
     const loadImage = (src: string): Promise<HTMLImageElement> => {
         return new Promise((resolve, reject) => {
             const img = new Image();
-            img.onload = () => resolve(img);
+            img.onload = async () => {
+                if (typeof img.decode === "function") {
+                    try {
+                        await img.decode();
+                    } catch {}
+                }
+
+                if (!img.naturalWidth || !img.naturalHeight) {
+                    reject(new Error("Image failed to load"));
+                    return;
+                }
+
+                resolve(img);
+            };
             img.onerror = reject;
             img.src = src;
         });
@@ -738,5 +751,10 @@ export async function generatePhotoboothStrip({
     ctx.fillStyle = palette.subText;
     ctx.fillText("Forever in our memories", width / 2, 1700);
 
-    return canvas.toDataURL("image/png");
+    const dataUrl = canvas.toDataURL("image/png");
+
+    canvas.width = 0;
+    canvas.height = 0;
+
+    return dataUrl;
 }

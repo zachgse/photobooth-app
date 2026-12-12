@@ -3,7 +3,7 @@ export function generateRoomId() {
 }
 
 export const captureScreenshot = (video: HTMLVideoElement | null) => {
-    if (!video || !video.videoWidth || !video.videoHeight) return;
+    if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
 
     const canvas = document.createElement("canvas");
 
@@ -18,5 +18,12 @@ export const captureScreenshot = (video: HTMLVideoElement | null) => {
 
     ctx?.drawImage(video, 0, 0, canvas.width, canvas.height);
 
-    return canvas.toDataURL("image/jpeg", 0.9);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
+
+    canvas.width = 0;
+    canvas.height = 0;
+
+    if (!dataUrl.startsWith("data:image/jpeg")) return;
+
+    return dataUrl;
 }

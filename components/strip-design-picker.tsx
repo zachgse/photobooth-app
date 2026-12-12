@@ -4,6 +4,7 @@ import React from "react";
 import Image from "next/image";
 import clsx from "clsx";
 import { FaChevronLeft, FaChevronRight } from "react-icons/fa";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
     generatePhotoboothStrip,
     readStoredStripDesign,
@@ -25,7 +26,11 @@ export function StripDesignPicker() {
         () => "classic" as StripDesignId
     );
 
-    const onChange = (id: StripDesignId) => {
+    const [direction, setDirection] = React.useState<1 | -1>(1);
+    const reduceMotion = useReducedMotion();
+
+    const onChange = (id: StripDesignId, dir: 1 | -1) => {
+        setDirection(dir);
         localStorage.setItem(STRIP_DESIGN_STORAGE_KEY, id);
         window.dispatchEvent(new Event("storage"));
     };
@@ -58,19 +63,25 @@ export function StripDesignPicker() {
         if (touchStartX.current === null) return;
         const delta = e.changedTouches[0].clientX - touchStartX.current;
         touchStartX.current = null;
-        if (delta > 40) onChange(prev.id);
-        else if (delta < -40) onChange(next.id);
+        if (delta > 40) onChange(prev.id, -1);
+        else if (delta < -40) onChange(next.id, 1);
     };
 
     const onKeyDown = (e: React.KeyboardEvent) => {
-        if (e.key === "ArrowLeft") onChange(prev.id);
-        else if (e.key === "ArrowRight") onChange(next.id);
+        if (e.key === "ArrowLeft") onChange(prev.id, -1);
+        else if (e.key === "ArrowRight") onChange(next.id, 1);
     };
 
-    const renderCard = ({ id, name }: (typeof STRIP_DESIGNS)[number], selected: boolean) => (
+    const slideVariants = {
+        enter: (dir: number) => ({ opacity: 0, x: reduceMotion ? 0 : dir * 60 }),
+        center: { opacity: 1, x: 0 },
+        exit: (dir: number) => ({ opacity: 0, x: reduceMotion ? 0 : dir * -60 }),
+    };
+
+    const renderCard = ({ id, name }: (typeof STRIP_DESIGNS)[number], selected: boolean, dir: 1 | -1) => (
         <button
             type="button"
-            onClick={() => onChange(id)}
+            onClick={() => onChange(id, dir)}
             className={clsx(
                 "flex flex-col items-center bg-white rounded-2xl shadow-md cursor-pointer transition-all duration-300",
                 selected
@@ -117,24 +128,37 @@ export function StripDesignPicker() {
                 touchStartX.current = e.touches[0].clientX;
             }}
             onTouchEnd={onTouchEnd}
-            className="flex items-center justify-center gap-2 sm:gap-4 py-2 outline-none"
+            className="py-2 outline-none"
         >
-            <div className="relative shrink-0">
-                {renderCard(prev, false)}
-                <button type="button" aria-label="Previous design" onClick={() => onChange(prev.id)} className={arrowClass}>
-                    <FaChevronLeft />
-                </button>
-            </div>
-            <div className="shrink-0">{renderCard(current, true)}</div>
-            <div className="relative shrink-0">
-                {renderCard(next, false)}
-                <button type="button" aria-label="Next design" onClick={() => onChange(next.id)} className={arrowClass}>
-                    <FaChevronRight />
-                </button>
-            </div>
+            <AnimatePresence mode="wait" initial={false} custom={direction}>
+                <motion.div
+                    key={value}
+                    custom={direction}
+                    variants={slideVariants}
+                    initial="enter"
+                    animate="center"
+                    exit="exit"
+                    transition={{ duration: 0.15, ease: "easeOut" }}
+                    className="flex items-center justify-center gap-2 sm:gap-4"
+                >
+                    <div className="relative shrink-0">
+                        {renderCard(prev, false, -1)}
+                        <button type="button" aria-label="Previous design" onClick={() => onChange(prev.id, -1)} className={arrowClass}>
+                            <FaChevronLeft />
+                        </button>
+                    </div>
+                    <div className="shrink-0">{renderCard(current, true, 1)}</div>
+                    <div className="relative shrink-0">
+                        {renderCard(next, false, 1)}
+                        <button type="button" aria-label="Next design" onClick={() => onChange(next.id, 1)} className={arrowClass}>
+                            <FaChevronRight />
+                        </button>
+                    </div>
+                </motion.div>
+            </AnimatePresence>
             <div className="sr-only">
                 {hidden.map(({ id, name }) => (
-                    <button key={id} type="button" onClick={() => onChange(id)}>
+                    <button key={id} type="button" onClick={() => onChange(id, 1)}>
                         <span>{name}</span>
                     </button>
                 ))}
