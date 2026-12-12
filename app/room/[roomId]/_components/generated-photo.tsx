@@ -24,15 +24,15 @@ const slideDown: Variants = {
 
 export default function GeneratedPhoto({photo}:GeneratedPhotoProps) {
     return (
-        <div className="w-full h-dvh overflow-hidden flex flex-col items-center p-4">
-            <Image
-                src={printer}
-                alt="Printer preview"
-                className="h-20 md:h-28 w-auto shrink-0"
-            />
-            <div className="flex-1 min-h-0 w-full flex items-center justify-center gap-4">
+        <div className="w-full h-dvh overflow-hidden p-4 flex flex-col md:flex-row items-center justify-center gap-4 md:gap-24">
+            <div className="flex-1 min-h-0 md:flex-none md:h-full aspect-[1/3.2775] shrink-0 flex flex-col items-center">
+                <Image
+                    src={printer}
+                    alt="Printer preview"
+                    className="relative z-10 w-[128.22%] max-w-none h-auto shrink-0"
+                />
                 <motion.div
-                    className="h-full min-w-0 aspect-[1/3]"
+                    className="w-full aspect-[1/3] -mt-[14.99%]"
                     variants={slideDown}
                     initial="hidden"
                     whileInView="visible"
@@ -46,14 +46,14 @@ export default function GeneratedPhoto({photo}:GeneratedPhotoProps) {
                         className="w-full h-full object-contain"
                     />
                 </motion.div>
-
-                <a href={photo} target="_blank" download
-                    className="bg-black px-4 py-3 md:px-12 md:py-4 text-white rounded-lg
-                        flex items-center justify-center gap-2 cursor-pointer shrink-0">
-                    <GoDownload />
-                    Download
-                </a>
             </div>
+
+            <a href={photo} target="_blank" download
+                className="bg-black px-4 py-3 md:px-12 md:py-4 text-white rounded-lg
+                    flex items-center justify-center gap-2 cursor-pointer shrink-0">
+                <GoDownload />
+                Download
+            </a>
         </div>
     )
 }
