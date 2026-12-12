@@ -9,7 +9,7 @@ Found by reading the code on 2026-12-12. None were reproduced in a live two-pers
 
 ## Setup
 
-- **Firebase rules are not in the repository.** Firestore must allow `delete` on `rooms/*/offerCandidates` and `rooms/*/answerCandidates`. Anonymous sign-in must be enabled in Firebase Authentication. The Realtime Database must allow reads on `rooms/*/host` and `rooms/*/guest`, and writes only to take an empty seat or to change or release a seat held by the same `uid`. See `docs/DATA_MODEL.md`. Until these rules are set, anyone can empty or take over a seat. If they are denied, candidate cleanup fails with console errors, or no tab can claim a seat and the room never connects.
+- **Firebase rules are deployed by hand.** `database.rules.json` and `firestore.rules` hold the rules, but there is no `firebase.json` or deploy script. Changing a file does nothing until it is pasted into the Firebase console, so the files and the console can drift apart. See `docs/DATA_MODEL.md`.
 
 ## Lint baseline
 

@@ -1,0 +1,13 @@
+{
+  "rules": {
+    "rooms": {
+      "$roomId": {
+        "$seat": {
+          ".read": true,
+          ".write": "($seat === 'host' || $seat === 'guest') && auth != null && ((!data.exists() && newData.child('uid').val() === auth.uid) || (data.child('uid').val() === auth.uid && (!newData.exists() || newData.child('uid').val() === auth.uid)))",
+          ".validate": "!newData.exists() || (newData.hasChildren(['clientId', 'uid']) && newData.child('clientId').isString() && newData.child('clientId').val().length <= 64)"
+        }
+      }
+    }
+  }
+}

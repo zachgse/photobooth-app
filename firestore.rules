@@ -1,0 +1,19 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /rooms/{roomId} {
+      allow get: if true;
+      allow create: if roomId.matches('^[A-Z0-9]{1,6}$')
+                    && request.resource.data.keys().hasOnly(['createdAt']);
+      allow update: if true;
+      allow list, delete: if false;
+
+      match /offerCandidates/{id} {
+        allow read, create, delete: if true;
+      }
+      match /answerCandidates/{id} {
+        allow read, create, delete: if true;
+      }
+    }
+  }
+}

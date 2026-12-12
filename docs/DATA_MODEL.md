@@ -58,9 +58,10 @@ Used for `.info/connected` and `.info/serverTimeOffset`, and for the room seats.
 
 ## Security rules
 
-No Firebase rules are in this repository. Access depends on the rules set in the Firebase console. Every tab signs in with Firebase Anonymous Auth, which must be enabled in the console under Authentication, Sign-in method.
+The rules are in `database.rules.json` (Realtime Database) and `firestore.rules` (Firestore) at the repository root. They take effect only once pasted into the Rules tab of each database in the Firebase console and published. Every tab signs in with Firebase Anonymous Auth, which must be enabled in the console under Authentication, Sign-in method, with sign-up allowed under Authentication, Settings, User actions. After a rules change, update both the file and the console.
 
-- Realtime Database: `rooms/$roomId/host` and `rooms/$roomId/guest` allow `.read` to everyone and `.write` only when `auth != null && ((!data.exists() && newData.child('uid').val() === auth.uid) || (data.child('uid').val() === auth.uid && (!newData.exists() || newData.child('uid').val() === auth.uid)))`. A tab can take an empty seat for its own `uid`, and only that `uid` can rewrite or release it, which keeps `onDisconnect` working.
+- Realtime Database: only `rooms/$roomId/host` and `rooms/$roomId/guest` are open. Anyone can read them. A signed-in tab can take an empty seat for its own `uid`, and only that `uid` can rewrite or release it, which keeps `onDisconnect` working. A seat must hold `clientId` (a string of at most 64 characters) and `uid`. Every other path is denied. `.info` reads are always allowed.
+- Firestore: anyone can read a room by ID, but listing and deleting rooms are denied. A new room needs an ID of 1 to 6 uppercase letters or digits and may hold only `createdAt`. Updates are open, because both participants write signaling and capture fields. The candidate subcollections allow read, create and delete for the cleanup before each negotiation. Firestore does not require sign-in, because the home page checks a room before the tab signs in.
 
 Old room documents may still hold `hostTokenHash`. Nothing reads it.
 
