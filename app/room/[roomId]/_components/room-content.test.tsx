@@ -60,7 +60,8 @@ vi.mock("@/helper/useCaptureSync", () => ({ useCaptureSync: () => {} }));
 vi.mock("@/helper/useRoomSeat", () => ({ useRoomSeat: h.seat }));
 vi.mock("@/helper/utils", () => ({ captureScreenshot: () => null }));
 vi.mock("../../../../components/timer", () => ({ Timer: () => null }));
-vi.mock("../../../../components/photobooth-strip", () => ({ generatePhotoboothStrip: vi.fn() }));
+vi.mock("../../../../components/photobooth-strip", () => ({ generatePhotoboothStrip: vi.fn(), readStoredStripDesign: vi.fn(() => "classic") }));
+vi.mock("../../../../components/strip-design-picker", () => ({ StripDesignPicker: () => null }));
 vi.mock("./generated-photo", () => ({ default: () => null }));
 
 import RoomContent from "./room-content";
@@ -171,6 +172,12 @@ test.each(["host", "guest"] as const)("%s sees the join toast once a seat is cla
     await waitFor(() =>
         expect(h.toast.success).toHaveBeenCalledWith("You have joined the session", expect.anything())
     );
+});
+
+test("shows the Choose your strip heading when there are no photos", async () => {
+    h.seat.mockReturnValue("host");
+    render(<RoomContent roomId="abc" />);
+    await waitFor(() => expect(screen.getByText("Choose your strip")).toBeTruthy());
 });
 
 test("stop is called on unmount", () => {

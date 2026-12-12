@@ -5,13 +5,14 @@
 | File | Responsibility |
 | --- | --- |
 | `app/layout.tsx` | Root layout. Wraps every page in `RTCContextProvider` and mounts `ToastContainer` |
-| `app/page.tsx` | Home. Creates a room, with a new ID if the first one exists, or joins one by code. Shows the `?error=room-not-found` and `?error=room-full` toasts |
+| `app/page.tsx` | Home. Lets the user choose a strip design, then creates a room, with a new ID if the first one exists, or joins one by code. Shows the `?error=room-not-found` and `?error=room-full` toasts |
 | `app/api/turn/route.ts` | GET route. Asks Cloudflare for short-lived TURN credentials using the server-only token, removes port 53 URLs, and returns `{ iceServers }`. Returns 500 when the env vars are missing and 502 when Cloudflare fails |
 | `app/globals.css` | Tailwind import and the tiled page background |
 | `app/room/[roomId]/page.tsx` | Server component. Uppercases the ID, checks the room exists, redirects home if not |
 | `app/room/[roomId]/_components/room-content.tsx` | Client component that runs the session: webcams, capture, retake, mute, previews. Exports `CapturedPair` |
 | `app/room/[roomId]/_components/generated-photo.tsx` | Result screen with the printer animation and download link |
-| `components/photobooth-strip.tsx` | `generatePhotoboothStrip`, draws the 600x1800 strip on a canvas and returns a PNG data URL. Not a React component |
+| `components/photobooth-strip.tsx` | `generatePhotoboothStrip`, draws the 600x1800 strip on a canvas and returns a PNG data URL. Takes a `design` option (`STRIP_DESIGNS`: classic, mint, strawberry, chick, lavender, peach) that changes colors and decorations but keeps the photo layout. Draws all 4 slots, with a placeholder in empty ones. `readStoredStripDesign` reads the user's choice from localStorage key `photobooth-strip-design` and falls back to `classic`. Not a React component |
+| `components/strip-design-picker.tsx` | `StripDesignPicker`, preview thumbnails of every strip design. Takes no props: it reads and writes the choice in localStorage itself through `useSyncExternalStore`. Used on the home page and in the room before the first photo, so people who join from a link can choose too. The strip uses whichever design is saved when the 4th photo arrives. The choice is local to each browser and is never sent to Firebase, so the two participants can pick different designs |
 | `components/timer.tsx` | Countdown overlay |
 | `components/toast.tsx` | `customToast` wrapper and `TOAST_IDS` |
 | `context/RTCContext.tsx` | Peer connection, offer and answer signaling, ICE candidates, reconnection, remote stream, peer status, user role. Exposes `useRTC` with `start`, `stop`, `peerStatus`, `remoteStream`, `remoteMuted`, `setLocalMuted`, `role` and `setRole` |

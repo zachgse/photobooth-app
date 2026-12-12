@@ -5,7 +5,7 @@ import Image from "next/image";
 import Webcam from "react-webcam";
 import { useRTC, type PeerStatus } from "@/context/RTCContext";
 import { Timer } from "../../../../components/timer";
-import { generatePhotoboothStrip } from "../../../../components/photobooth-strip";
+import { generatePhotoboothStrip, readStoredStripDesign } from "../../../../components/photobooth-strip";
 import { captureScreenshot } from "@/helper/utils";
 import { deleteField, doc, onSnapshot, runTransaction, serverTimestamp, Timestamp, updateDoc } from "firebase/firestore";
 import { useServerClock } from "@/helper/useServerClock";
@@ -17,6 +17,7 @@ import { FaCamera,FaMicrophone, FaMicrophoneSlash } from "react-icons/fa";
 import { customToast, TOAST_IDS } from "@/components/toast";
 import GeneratedPhoto from "./generated-photo";
 import { useRoomSeat } from "@/helper/useRoomSeat";
+import { StripDesignPicker } from "@/components/strip-design-picker";
 
 interface RoomContentProps {
     roomId: string;
@@ -558,7 +559,8 @@ export default function RoomContent({ roomId }: RoomContentProps) {
         });
 
         generatePhotoboothStrip({
-            photos: images
+            photos: images,
+            design: readStoredStripDesign()
         }).then((strip) => {
             if (!cancelled) setGeneratedStrip(strip);
         });
@@ -716,6 +718,13 @@ export default function RoomContent({ roomId }: RoomContentProps) {
                             {isMuted ? <FaMicrophoneSlash /> : <FaMicrophone />}
                             {isMuted ? "Unmute" : "Mute"}
                         </button>
+                    </div>
+                )}
+
+                {visibleImages.length === 0 && (
+                    <div className="w-full lg:w-3/5 md:w-4/5 flex flex-col items-center gap-1">
+                        <p className="text-lg font-bold">Choose your strip</p>
+                        <StripDesignPicker />
                     </div>
                 )}
             </div>
