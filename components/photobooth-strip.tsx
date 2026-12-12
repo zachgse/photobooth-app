@@ -25,7 +25,6 @@ export async function generatePhotoboothStrip({
     const stripeColor = "#D5EDF5";
     const frameColor = "#FFFFFF";
     const textColor = "#527F91";
-    const accentColor = "#86C5D8";
     const heartColor = "#A8D8E8";
 
     ctx.fillStyle = background;

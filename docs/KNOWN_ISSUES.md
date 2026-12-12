@@ -12,8 +12,4 @@ Found by reading the code on 2026-12-12. None were reproduced in a live two-pers
 
 ## Lint baseline
 
-`npm run lint` reports 0 errors and 5 warnings. `npm run build` and `npx tsc --noEmit` pass.
-
-- Warnings: missing `roomRef` hook dependency (2), `<img>` usage (2), unused `accentColor` (1)
-
-New work must not add to this list.
+`npm run lint` reports 0 errors and 0 warnings. `npm run build` and `npx tsc --noEmit` pass. New work must keep it that way.

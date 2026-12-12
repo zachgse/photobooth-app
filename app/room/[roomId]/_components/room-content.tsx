@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Image from "next/image";
 import Webcam from "react-webcam";
 import { useRTC, type PeerStatus } from "@/context/RTCContext";
 import { Timer } from "../../../../components/timer";
@@ -51,7 +52,7 @@ const isSessionExpired = (roomId: string) => {
 };
 
 export default function RoomContent({ roomId }: RoomContentProps) {
-    const roomRef = doc(db, "rooms", roomId);
+    const roomRef = React.useMemo(() => doc(db, "rooms", roomId), [roomId]);
     const context = useRTC();
 
     const webcamRef = React.useRef<Webcam | null>(null);
@@ -472,7 +473,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
         updateReadiness().catch((error) => {
             console.error("CLOCK READINESS UPDATE ERROR", error);
         });
-    }, [roomId, role, isSynced]);
+    }, [roomRef, role, isSynced]);
 
     React.useEffect(() => {
         const unsubscribe = onSnapshot(
@@ -492,7 +493,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
         return () => {
             unsubscribe();
         };
-    }, [roomId]);
+    }, [roomRef]);
 
     React.useEffect(() => {
         try {
@@ -628,15 +629,19 @@ export default function RoomContent({ roomId }: RoomContentProps) {
                                 className="flex flex-col gap-1 items-center justify-center"
                             >
                                 <div className="flex items-center justify-center gap-0 w-full">
-                                    <img
+                                    <Image
                                         src={image.localPic}
                                         alt={`Local Picture preview ${i + 1}`}
+                                        width={640}
+                                        height={480}
                                         className="w-1/2 md:h-40 h-16 rounded-l-lg"
                                     />
 
-                                    <img
+                                    <Image
                                         src={image.remotePic}
                                         alt={`Remote Picture preview ${i + 1}`}
+                                        width={640}
+                                        height={480}
                                         className="w-1/2 md:h-40 h-16 rounded-r-lg"
                                     />
                                 </div>
