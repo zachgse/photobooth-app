@@ -12,9 +12,8 @@ Found by reading the code on 2026-12-12. None were reproduced in a live two-pers
 
 ## Lint baseline
 
-`npm run lint` reports 1 error and 5 warnings. `npm run build` and `npx tsc --noEmit` pass.
+`npm run lint` reports 0 errors and 5 warnings. `npm run build` and `npx tsc --noEmit` pass.
 
-- Error: `react-hooks/set-state-in-effect` in the `images.length === 4` effect, which calls `handleGenerate`, of `app/room/[roomId]/_components/room-content.tsx`
 - Warnings: missing `roomRef` hook dependency (2), `<img>` usage (2), unused `accentColor` (1)
 
 New work must not add to this list.

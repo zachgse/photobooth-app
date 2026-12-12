@@ -388,19 +388,6 @@ export default function RoomContent({ roomId }: RoomContentProps) {
         setImages((prev) => prev.filter((image) => image.captureId !== captureId));
     };
 
-    const handleGenerate = async (photos: CapturedPair[]) => {
-        customToast.success("Generating photobooth strip",{
-            toastId:TOAST_IDS.TRANSFER,
-            autoClose: 3000
-        });
-        
-        const strip = await generatePhotoboothStrip({
-            photos
-        });
-
-        setGeneratedStrip(strip);
-    };
-
     React.useEffect(() => {
         if (!role) return;
 
@@ -555,9 +542,24 @@ export default function RoomContent({ roomId }: RoomContentProps) {
     }, []);
 
     React.useEffect(() => {
-        if (images.length === 4) {
-            handleGenerate(images);
-        }
+        if (images.length !== 4) return;
+
+        let cancelled = false;
+
+        customToast.success("Generating photobooth strip",{
+            toastId:TOAST_IDS.TRANSFER,
+            autoClose: 3000
+        });
+
+        generatePhotoboothStrip({
+            photos: images
+        }).then((strip) => {
+            if (!cancelled) setGeneratedStrip(strip);
+        });
+
+        return () => {
+            cancelled = true;
+        };
     }, [images]);
 
     useCaptureSync({

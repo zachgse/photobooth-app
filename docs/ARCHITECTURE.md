@@ -76,7 +76,7 @@ Both browsers take the photo at the same server time. No image is sent between t
    - `useCaptureSync` reports each new outcome through `onCaptureResult`. On `ok` the pending pair joins `images`. On `failed` it is dropped and an error toast shows.
    - After applying an outcome, `acknowledgeResult` sets `captures.{id}.seen.{role}` in a transaction, only if the entry still holds that outcome. The second side to acknowledge deletes the entry.
 6. Retake is an outcome too. `retakeCapture` changes the last photo's `result` from `ok` to `retaken` and clears `seen`, or recreates the entry as `retaken` if it was already deleted. The initiator removes the photo directly. Both sides then drop it through `onCaptureResult`, show the retake toast and acknowledge again. A photo without a `captureId` is removed locally only.
-7. At 4 photos, `handleGenerate` builds the strip and `GeneratedPhoto` replaces the session view.
+7. At 4 photos, an effect on `images` builds the strip, ignoring the result if `images` changed meanwhile, and `GeneratedPhoto` replaces the session view.
 
 `useCaptureSync` reports a result again whenever it changes for the same ID, such as `ok` to `retaken`.
 
