@@ -84,14 +84,15 @@ export function RTCContextProvider({children}:{
         const deleteCandidates = async (collectionName:string, sessionId?:string) => {
             try {
                 const snapshot = await getDocs(collection(roomRef,collectionName));
-                const batch = writeBatch(db);
+                const refs = snapshot.docs
+                    .filter((candidateDoc) => !sessionId || candidateDoc.data().sessionId === sessionId)
+                    .map((candidateDoc) => candidateDoc.ref);
 
-                snapshot.docs.forEach((candidateDoc) => {
-                    if (sessionId && candidateDoc.data().sessionId !== sessionId) return;
-                    batch.delete(candidateDoc.ref);
-                });
-
-                await batch.commit();
+                for (let i = 0; i < refs.length; i += 500) {
+                    const batch = writeBatch(db);
+                    refs.slice(i,i + 500).forEach((ref) => batch.delete(ref));
+                    await batch.commit();
+                }
             } catch (error) {
                 console.error("ICE CANDIDATES DELETE ERROR", error);
             }

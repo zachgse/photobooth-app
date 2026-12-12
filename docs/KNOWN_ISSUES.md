@@ -5,7 +5,6 @@ Found by reading the code on 2026-12-12. None were reproduced in a live two-pers
 ## Behavior
 
 - **No TURN server.** Users behind strict NATs may not connect.
-- **Candidate cleanup is capped at 500 documents.** One Firestore batch deletes at most 500 documents. A room that already holds more fails one cleanup with a console error, and the connection still proceeds. `context/RTCContext.tsx`
 
 ## Setup
 
