@@ -6,7 +6,6 @@ import { generateRoomId } from "@/helper/utils"
 import { db } from "@/lib/firebase"
 import { useRouter } from "next/navigation"
 import { customToast, TOAST_IDS } from "../components/toast"
-import { StripDesignPicker } from "@/components/strip-design-picker"
 
 export default function Index() {
     const router = useRouter();
@@ -113,10 +112,6 @@ export default function Index() {
                             </button>
                         </div>
                     </div>
-                </div>
-                <div className="md:w-3/5 w-4/5 mx-auto bg-white border-1 rounded-2xl p-8 flex flex-col gap-2">
-                    <p className="text-3xl font-bold">Choose your strip</p>
-                    <StripDesignPicker />
                 </div>
             </div>
     )

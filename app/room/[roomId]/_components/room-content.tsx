@@ -74,6 +74,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
             return [];
         }
     });
+    const [stripConfirmed, setStripConfirmed] = React.useState<boolean>(images.length > 0);
     const [generatedStrip, setGeneratedStrip] = React.useState<string | null>(null);
     const [clockSync, setClockSync] = React.useState<ClockSync | null>(null);
 
@@ -581,7 +582,18 @@ export default function RoomContent({ roomId }: RoomContentProps) {
     });
 
     return (
-        !generatedStrip ? (
+        !generatedStrip && !(isHydrated && stripConfirmed) ? (
+            <div className="w-full min-h-dvh flex flex-col items-center justify-center px-4 gap-8">
+                <p className="text-3xl font-bold">Choose your strip</p>
+                <StripDesignPicker />
+                <button
+                    onClick={() => setStripConfirmed(true)}
+                    className="bg-black px-12 py-4 text-white rounded-lg cursor-pointer"
+                >
+                    Continue
+                </button>
+            </div>
+        ) : !generatedStrip ? (
             <div className="relative w-full min-h-dvh flex flex-col items-center justify-center px-4 gap-8">
                 <div className="w-full lg:w-3/5 md:w-4/5 grid grid-cols-2 relative">
                     <div className="relative aspect-[3/3]">
@@ -718,13 +730,6 @@ export default function RoomContent({ roomId }: RoomContentProps) {
                             {isMuted ? <FaMicrophoneSlash /> : <FaMicrophone />}
                             {isMuted ? "Unmute" : "Mute"}
                         </button>
-                    </div>
-                )}
-
-                {visibleImages.length === 0 && (
-                    <div className="w-full lg:w-3/5 md:w-4/5 flex flex-col items-center gap-1">
-                        <p className="text-lg font-bold">Choose your strip</p>
-                        <StripDesignPicker />
                     </div>
                 )}
             </div>

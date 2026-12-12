@@ -5,14 +5,14 @@
 | File | Responsibility |
 | --- | --- |
 | `app/layout.tsx` | Root layout. Wraps every page in `RTCContextProvider` and mounts `ToastContainer` |
-| `app/page.tsx` | Home. Lets the user choose a strip design, then creates a room, with a new ID if the first one exists, or joins one by code. Shows the `?error=room-not-found` and `?error=room-full` toasts |
+| `app/page.tsx` | Home. Creates a room, with a new ID if the first one exists, or joins one by code. Shows the `?error=room-not-found` and `?error=room-full` toasts |
 | `app/api/turn/route.ts` | GET route. Asks Cloudflare for short-lived TURN credentials using the server-only token, removes port 53 URLs, and returns `{ iceServers }`. Returns 500 when the env vars are missing and 502 when Cloudflare fails |
 | `app/globals.css` | Tailwind import and the tiled page background |
 | `app/room/[roomId]/page.tsx` | Server component. Uppercases the ID, checks the room exists, redirects home if not |
-| `app/room/[roomId]/_components/room-content.tsx` | Client component that runs the session: webcams, capture, retake, mute, previews. Exports `CapturedPair` |
+| `app/room/[roomId]/_components/room-content.tsx` | Client component that runs the session. It first shows a "Choose your strip" screen with `StripDesignPicker` and a Continue button, then the session: webcams, capture, retake, mute, previews. The picker screen is skipped when photos are restored from `sessionStorage`. Exports `CapturedPair` |
 | `app/room/[roomId]/_components/generated-photo.tsx` | Result screen with the printer animation and download link |
 | `components/photobooth-strip.tsx` | `generatePhotoboothStrip`, draws the 600x1800 strip on a canvas and returns a PNG data URL. Takes a `design` option (`STRIP_DESIGNS`: classic, mint, strawberry, chick, lavender, peach) that changes colors and decorations but keeps the photo layout. Draws all 4 slots, with a placeholder in empty ones. `readStoredStripDesign` reads the user's choice from localStorage key `photobooth-strip-design` and falls back to `classic`. Not a React component |
-| `components/strip-design-picker.tsx` | `StripDesignPicker`, preview thumbnails of every strip design. Takes no props: it reads and writes the choice in localStorage itself through `useSyncExternalStore`. Used on the home page and in the room before the first photo, so people who join from a link can choose too. The strip uses whichever design is saved when the 4th photo arrives. The choice is local to each browser and is never sent to Firebase, so the two participants can pick different designs |
+| `components/strip-design-picker.tsx` | `StripDesignPicker`, preview thumbnails of every strip design. Takes no props: it reads and writes the choice in localStorage itself through `useSyncExternalStore`. Used only on the room's "Choose your strip" screen, which both people see after Create, Join or opening a link, before the camera starts. The strip uses whichever design is saved when the 4th photo arrives. The choice is local to each browser and is never sent to Firebase, so the two participants can pick different designs |
 | `components/timer.tsx` | Countdown overlay |
 | `components/toast.tsx` | `customToast` wrapper and `TOAST_IDS` |
 | `context/RTCContext.tsx` | Peer connection, offer and answer signaling, ICE candidates, reconnection, remote stream, peer status, user role. Exposes `useRTC` with `start`, `stop`, `peerStatus`, `remoteStream`, `remoteMuted`, `setLocalMuted`, `role` and `setRole` |
@@ -40,7 +40,7 @@ Once a seat is claimed, `room-content.tsx` copies the role into `RTCContextProvi
 
 Signaling goes through the room document in Firestore. Media goes peer to peer when possible, and through Cloudflare's TURN relay when a direct path fails.
 
-1. `react-webcam` calls `handleUserMedia` once the camera is ready, which stores the stream. An effect then calls `start(roomId, role, stream)` and calls `stop()` on unmount.
+1. The `Webcam` mounts only after the user clicks Continue on the strip picker screen, or straight away when photos were restored. `react-webcam` calls `handleUserMedia` once the camera is ready, which stores the stream. An effect then calls `start(roomId, role, stream)` and calls `stop()` on unmount.
 2. `start` fetches `/api/turn` once and uses the result for every peer connection in that session. If the fetch fails or returns no servers, it falls back to Google STUN only and shows a warning toast that connecting may fail on some networks. The server logs `TURN CONFIG ERROR` or `TURN CREDENTIALS ERROR` with the cause. Signaling starts after the fetch, and is skipped if `stop()` or a newer `start` ran in the meantime.
 3. The guest writes a new `guestJoin` id each time it starts, then listens for an `offer` addressed to that id.
 4. The host listens to the room. Whenever `guestJoin` is new, it starts a negotiation: a fresh peer connection and `sessionId`, an `offer` carrying both ids, and listeners for the matching `answer` and `answerCandidates`.

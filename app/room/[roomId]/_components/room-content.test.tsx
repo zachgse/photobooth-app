@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 
 const h = vi.hoisted(() => ({
@@ -30,7 +30,7 @@ vi.mock("react-webcam", async () => {
             R.useEffect(() => {
                 props.onUserMedia?.({} as MediaStream);
             }, []);
-            return null;
+            return <div data-testid="webcam" />;
         }),
     };
 });
@@ -65,6 +65,8 @@ vi.mock("../../../../components/strip-design-picker", () => ({ StripDesignPicker
 vi.mock("./generated-photo", () => ({ default: () => null }));
 
 import RoomContent from "./room-content";
+
+const clickContinue = () => fireEvent.click(screen.getByText("Continue"));
 
 type Ctx = {
     role: "host" | "guest" | null;
@@ -140,6 +142,8 @@ test("starts with the claimed role and sets it on the context", () => {
     const ctx = makeCtx();
     h.ctx = ctx;
     render(<RoomContent roomId="abc" />);
+    expect(ctx.start).not.toHaveBeenCalled();
+    clickContinue();
     expect(ctx.start).toHaveBeenCalledWith("abc", "guest", expect.anything());
     expect(ctx.setRole).toHaveBeenCalledWith("guest");
 });
@@ -148,6 +152,7 @@ test("starts once the seat hook returns a role after being null", () => {
     const ctx = makeCtx();
     h.ctx = ctx;
     const { rerender } = render(<RoomContent roomId="abc" />);
+    clickContinue();
     expect(ctx.start).not.toHaveBeenCalled();
     h.seat.mockReturnValue("host");
     rerender(<RoomContent roomId="abc" />);
@@ -185,6 +190,7 @@ test("stop is called on unmount", () => {
     const ctx = makeCtx({ role: "guest" });
     h.ctx = ctx;
     const { unmount } = render(<RoomContent roomId="abc" />);
+    clickContinue();
     unmount();
     expect(ctx.stop).toHaveBeenCalled();
 });
@@ -213,4 +219,30 @@ test("no reconnect toast when first connecting from waiting", () => {
     h.ctx = makeCtx({ role: "host", peerStatus: "connected" });
     rerender(<RoomContent roomId="abc" />);
     expect(h.toast.success).not.toHaveBeenCalledWith("Your partner reconnected", expect.anything());
+});
+
+test("shows the strip picker first without mounting the webcam", async () => {
+    h.seat.mockReturnValue("host");
+    render(<RoomContent roomId="abc" />);
+    await waitFor(() => expect(screen.getByText("Choose your strip")).toBeTruthy());
+    expect(screen.getByText("Continue")).toBeTruthy();
+    expect(screen.queryByTestId("webcam")).toBeNull();
+});
+
+test("Continue reveals the camera UI and hides the picker", () => {
+    h.seat.mockReturnValue("host");
+    render(<RoomContent roomId="abc" />);
+    clickContinue();
+    expect(screen.getByTestId("webcam")).toBeTruthy();
+    expect(screen.queryByText("Choose your strip")).toBeNull();
+    expect(screen.queryByText("Continue")).toBeNull();
+});
+
+test("restored photos skip the strip picker", async () => {
+    sessionStorage.setItem("photobooth-photos-abc", JSON.stringify([{ captureId: "c1", local: "a", remote: "b" }]));
+    sessionStorage.setItem("photobooth-saved-at-abc", String(Date.now()));
+    h.seat.mockReturnValue("host");
+    render(<RoomContent roomId="abc" />);
+    expect(await screen.findByTestId("webcam")).toBeTruthy();
+    expect(screen.queryByText("Choose your strip")).toBeNull();
 });
