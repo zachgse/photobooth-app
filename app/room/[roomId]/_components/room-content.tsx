@@ -5,17 +5,18 @@ import Webcam from "react-webcam";
 import { useRTC, type PeerStatus } from "@/context/RTCContext";
 import { Timer } from "../../../../components/timer";
 import { generatePhotoboothStrip } from "../../../../components/photobooth-strip";
-import { captureScreenshot } from "@/helper/utils";
-import { doc, onSnapshot, updateDoc } from "firebase/firestore";
+import { captureScreenshot, hashToken } from "@/helper/utils";
+import { doc, getDoc, onSnapshot, updateDoc } from "firebase/firestore";
 import { useServerClock } from "@/helper/useServerClock";
 import { db } from "@/lib/firebase";
 import { useCaptureSync } from "@/helper/useCaptureSync";
 import clsx from "clsx";
 import { LiaUndoAltSolid } from "react-icons/lia";
-import { FaCamera, FaMicrophone, FaMicrophoneSlash } from "react-icons/fa";
+import { FaCamera, FaLink, FaMicrophone, FaMicrophoneSlash } from "react-icons/fa";
 import { customToast, TOAST_IDS } from "@/components/toast";
 import GeneratedPhoto from "./generated-photo";
-import { useGuestSeat } from "@/helper/useGuestSeat";
+import { useRouter } from "next/navigation";
+import { useRoomSeat } from "@/helper/useRoomSeat";
 
 interface RoomContentProps {
     roomId: string;
@@ -37,6 +38,7 @@ const PHOTO_TIME = 4000;
 export default function RoomContent({ roomId }: RoomContentProps) {
     const roomRef = doc(db, "rooms", roomId);
     const context = useRTC();
+    const router = useRouter();
 
     const webcamRef = React.useRef<Webcam | null>(null);
     const videoRef = React.useRef<HTMLVideoElement>(null);
@@ -60,24 +62,18 @@ export default function RoomContent({ roomId }: RoomContentProps) {
     const [clockSync, setClockSync] = React.useState<ClockSync | null>(null);
 
     const [localStream, setLocalStream] = React.useState<MediaStream | null>(null);
-    const [storedRole] = React.useState<"host" | "guest" | null>(() => {
-        if (typeof window === "undefined") return null;
-
-        const stored = sessionStorage.getItem(`photobooth-role-${roomId}`);
-        if (stored === "host" || stored === "guest") return stored;
-
-        return localStorage.getItem(`photobooth-host-${roomId}`) === "true" ? "host" : null;
-    });
+    const [desiredRole, setDesiredRole] = React.useState<"host" | "guest" | null>(null);
+    const [hostToken, setHostToken] = React.useState<string | null>(null);
     const previousPeerStatus = React.useRef<PeerStatus>("waiting");
     const failedCaptureIds = React.useRef<Set<string>>(new Set());
 
-    const role = context?.role ?? storedRole ?? "guest";
+    const role = useRoomSeat(roomId, desiredRole);
     const peerStatus = context?.peerStatus ?? "waiting";
     const start = context?.start;
     const stop = context?.stop;
+    const setRole = context?.setRole;
 
     const { isSynced, getServerTime } = useServerClock();
-    const seatClaimed = useGuestSeat(roomId, role === "guest");
 
     const canCapture =
         isSynced &&
@@ -156,7 +152,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
     }, []);
 
     const handleRetake = async () => {
-        if (images.length < 1 || loading) return;
+        if (!role || images.length < 1 || loading) return;
 
         await updateDoc(roomRef, {
             retakeEvent: {
@@ -181,28 +177,73 @@ export default function RoomContent({ roomId }: RoomContentProps) {
         setGeneratedStrip(strip);
     };
 
-    React.useEffect(() => {
-        if (context?.role != "host") {
-            customToast.success("You have joined the session", {
-                toastId: TOAST_IDS.JOIN,
-                autoClose: 3000,
+    const handleCopyHostLink = async () => {
+        try {
+            await navigator.clipboard.writeText(`${window.location.origin}/room/${roomId}?host=${hostToken}`);
+            customToast.success("Host link copied", {
+                autoClose: 3000
+            });
+        } catch (error) {
+            console.error("HOST LINK COPY ERROR", error);
+            customToast.error("Could not copy host link", {
+                autoClose: 3000
             });
         }
+    };
+
+    React.useEffect(() => {
+        const storageKey = `photobooth-host-token-${roomId}`;
+        const urlToken = new URLSearchParams(window.location.search).get("host");
+        let cancelled = false;
+
+        if (urlToken) {
+            localStorage.setItem(storageKey, urlToken);
+            router.replace(`/room/${roomId}`);
+        }
+
+        const token = urlToken ?? localStorage.getItem(storageKey);
+
+        const resolveRole = async () => {
+            const snapshot = await getDoc(doc(db, "rooms", roomId));
+            const storedHash = snapshot.data()?.hostTokenHash;
+            const isHost = !!token && !!storedHash && (await hashToken(token)) === storedHash;
+
+            if (cancelled) return;
+
+            setHostToken(isHost ? token : null);
+            setDesiredRole(isHost ? "host" : "guest");
+        };
+
+        resolveRole().catch((error) => {
+            console.error("ROOM ROLE RESOLVE ERROR", error);
+        });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [roomId, router]);
+
+    React.useEffect(() => {
+        if (desiredRole !== "guest") return;
+
+        customToast.success("You have joined the session", {
+            toastId: TOAST_IDS.JOIN,
+            autoClose: 3000,
+        });
 
         return () => {
             customToast.dismiss(TOAST_IDS.JOIN);
         };
-    }, []);
+    }, [desiredRole]);
 
     React.useEffect(() => {
-        if (context?.role) {
-            sessionStorage.setItem(`photobooth-role-${roomId}`, context.role);
-        }
-    }, [roomId, context?.role]);
+        if (!role) return;
+
+        setRole?.(role);
+    }, [roomId, role, setRole]);
 
     React.useEffect(() => {
-        if (!localStream || !start || !stop) return;
-        if (role === "guest" && !seatClaimed) return;
+        if (!localStream || !start || !stop || !role) return;
 
         start(roomId, role, localStream);
 
@@ -210,7 +251,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
             stop();
             customToast.dismiss(TOAST_IDS.CONNECTION);
         };
-    }, [roomId, role, localStream, start, stop, seatClaimed]);
+    }, [roomId, role, localStream, start, stop]);
 
     React.useEffect(() => {
         const previous = previousPeerStatus.current;
@@ -255,6 +296,8 @@ export default function RoomContent({ roomId }: RoomContentProps) {
     }, [context?.remoteStream]);
 
     React.useEffect(() => {
+        if (!role) return;
+
         const updateReadiness = async () => {
             await updateDoc(roomRef, {
                 [`clockSync.${role}`]: isSynced
@@ -302,7 +345,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
 
     useCaptureSync({
         roomId,
-        role,
+        role: role ?? "guest",
         getServerTime,
         capture: capturePhoto,
         onCountdownChange: setTime,
@@ -428,6 +471,16 @@ export default function RoomContent({ roomId }: RoomContentProps) {
                             {isMuted ? "Unmute" : "Mute"}
                         </button>
                     </div>
+                )}
+
+                {role === "host" && hostToken && (
+                    <button
+                        onClick={handleCopyHostLink}
+                        className="bg-white border border-black px-12 py-4 rounded-lg flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                        <FaLink />
+                        Copy host link
+                    </button>
                 )}
             </div>
         ) : (

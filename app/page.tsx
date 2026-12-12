@@ -2,7 +2,7 @@
 
 import React from "react"
 import { doc, getDoc, runTransaction } from "firebase/firestore"
-import { generateRoomId } from "@/helper/utils"
+import { generateRoomId, hashToken } from "@/helper/utils"
 import { db } from "@/lib/firebase"
 import { useRTC } from "../context/RTCContext"
 import { useRouter } from "next/navigation"
@@ -20,6 +20,8 @@ export default function Index() {
                 autoClose: false
             });
             let roomId = "";
+            const hostToken = crypto.randomUUID();
+            const hostTokenHash = await hashToken(hostToken);
 
             for (let attempt = 0; attempt < 5 && !roomId; attempt++) {
                 const candidateId = generateRoomId();
@@ -31,6 +33,7 @@ export default function Index() {
 
                     transaction.set(roomRef, {
                         createdAt: new Date(),
+                        hostTokenHash,
                     });
                     return true;
                 });
@@ -40,8 +43,8 @@ export default function Index() {
 
             if (!roomId) throw new Error("ROOM ID COLLISION");
 
+            localStorage.setItem(`photobooth-host-token-${roomId}`, hostToken);
             context?.setRole("host");
-            localStorage.setItem(`photobooth-host-${roomId}`, "true");
 
             router.push(`/room/${roomId}`);
 

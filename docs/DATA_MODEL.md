@@ -7,6 +7,7 @@
 | Field | Shape | Written by | Read by |
 | --- | --- | --- | --- |
 | `createdAt` | `Date` | `app/page.tsx` | Nothing |
+| `hostTokenHash` | SHA-256 hex of the host token | `app/page.tsx` | `room-content.tsx` |
 | `guestJoin` | UUID, new on every guest page load | Guest, `RTCContext.tsx` | Host |
 | `offer` | `{ sdp, type, sessionId, guestJoin }` | Host, `RTCContext.tsx` | Guest |
 | `answer` | `{ sdp, type, sessionId }` | Guest, `RTCContext.tsx` | Host |
@@ -34,8 +35,7 @@ Per tab, keyed by room.
 
 | Key | Value |
 | --- | --- |
-| `photobooth-role-{roomId}` | `host` or `guest` |
-| `photobooth-client-{roomId}` | UUID that identifies this tab for the guest seat |
+| `photobooth-client-{roomId}` | UUID that identifies this tab for its room seat |
 | `photobooth-photos-{roomId}` | JSON array of `CapturedPair`, restored after a reload |
 
 ## localStorage
@@ -44,15 +44,16 @@ Per browser, keyed by room. Never removed.
 
 | Key | Value |
 | --- | --- |
-| `photobooth-host-{roomId}` | `"true"` in the browser that created the room. Lets the host get its role back in a new tab |
+| `photobooth-host-token-{roomId}` | Host token. Saved when the room is created or a host link is opened |
 
 ## Realtime Database
 
-Used for `.info/connected` and `.info/serverTimeOffset`, and for the guest seat.
+Used for `.info/connected` and `.info/serverTimeOffset`, and for the room seats.
 
 | Path | Value | Written by |
 | --- | --- | --- |
-| `rooms/{roomId}/guest` | Client ID of the guest tab that holds the seat. Removed by `onDisconnect` or when the guest leaves | `helper/useGuestSeat.ts` |
+| `rooms/{roomId}/host` | Client ID of the host tab that holds the seat. Removed by `onDisconnect` or when the host leaves | `helper/useRoomSeat.ts` |
+| `rooms/{roomId}/guest` | Client ID of the guest tab that holds the seat. Removed by `onDisconnect` or when the guest leaves | `helper/useRoomSeat.ts` |
 
 ## Security rules
 
