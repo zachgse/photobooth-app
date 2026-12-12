@@ -7,13 +7,21 @@
 | Field | Shape | Written by | Read by |
 | --- | --- | --- | --- |
 | `createdAt` | `Date` | `app/page.tsx` | Nothing |
-| `offer` | `{ sdp, type }` | Host, `RTCContext.tsx` | Guest |
-| `answer` | `{ sdp, type }` | Guest, `RTCContext.tsx` | Host |
-| `offerCandidates` | One ICE candidate, overwritten each time | Host | Guest |
-| `answerCandidates` | One ICE candidate, overwritten each time | Guest | Host |
+| `guestJoin` | UUID, new on every guest page load | Guest, `RTCContext.tsx` | Host |
+| `offer` | `{ sdp, type, sessionId, guestJoin }` | Host, `RTCContext.tsx` | Guest |
+| `answer` | `{ sdp, type, sessionId }` | Guest, `RTCContext.tsx` | Host |
 | `clockSync` | `{ host: boolean, guest: boolean }` | `room-content.tsx` | `room-content.tsx` |
 | `captureEvent` | `{ id, captureAt }`, server time in milliseconds | `room-content.tsx` | `useCaptureSync.ts` |
 | `retakeEvent` | `{ id, initiatedBy: "host" \| "guest" }` | `room-content.tsx` | `useCaptureSync.ts` |
+
+## Firestore: ICE candidate subcollections
+
+| Collection | Document shape | Written by | Read by |
+| --- | --- | --- | --- |
+| `rooms/{roomId}/offerCandidates` | `{ candidate, sdpMid, sdpMLineIndex, usernameFragment, sessionId }`, auto ID | Host | Guest |
+| `rooms/{roomId}/answerCandidates` | Same shape | Guest | Host |
+
+Only candidates whose `sessionId` matches the current negotiation are applied. Candidate documents are never deleted.
 
 Events are detected by a changed `id`, so every new event needs a fresh `crypto.randomUUID()`.
 

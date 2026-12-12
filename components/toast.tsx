@@ -10,6 +10,7 @@ export const TOAST_IDS = {
     JOIN: "join-notification",
     WAITING: "waiting-notification",
     CONNECTION: "connection-notification",
+    RECONNECT: "reconnect-notification",
     CAPTURE: "capture-notification",
     RETAKE: "retake-notification",
     TRANSFER: "transfer-notification",

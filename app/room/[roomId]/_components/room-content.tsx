@@ -2,7 +2,7 @@
 
 import React from "react";
 import Webcam from "react-webcam";
-import { useRTC } from "@/context/RTCContext";
+import { useRTC, type PeerStatus } from "@/context/RTCContext";
 import { Timer } from "../../../../components/timer";
 import { generatePhotoboothStrip } from "../../../../components/photobooth-strip";
 import { captureScreenshot } from "@/helper/utils";
@@ -46,10 +46,25 @@ export default function RoomContent({ roomId }: RoomContentProps) {
     const [generatedStrip, setGeneratedStrip] = React.useState<string | null>(null);
     const [clockSync, setClockSync] = React.useState<ClockSync | null>(null);
 
+    const [localStream, setLocalStream] = React.useState<MediaStream | null>(null);
+    const [storedRole] = React.useState<"host" | "guest" | null>(() => {
+        if (typeof window === "undefined") return null;
+
+        const stored = sessionStorage.getItem(`photobooth-role-${roomId}`);
+        return stored === "host" || stored === "guest" ? stored : null;
+    });
+    const previousPeerStatus = React.useRef<PeerStatus>("waiting");
+
+    const role = context?.role ?? storedRole ?? "guest";
+    const peerStatus = context?.peerStatus ?? "waiting";
+    const start = context?.start;
+    const stop = context?.stop;
+
     const { isSynced, getServerTime } = useServerClock();
 
     const canCapture =
         isSynced &&
+        peerStatus === "connected" &&
         clockSync?.host === true &&
         clockSync?.guest === true;
 
@@ -61,14 +76,8 @@ export default function RoomContent({ roomId }: RoomContentProps) {
         }
     };
 
-    const handleUserMedia = async (stream: MediaStream) => {
-        context?.createConnection(stream);
-
-        if (context?.role === "host") {
-            context.handleOffer(roomId);
-        } else {
-            context?.handleAnswer(roomId);
-        }
+    const handleUserMedia = (stream: MediaStream) => {
+        setLocalStream(stream);
     };
 
     const handleCapture = async () => {
@@ -111,7 +120,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
         await updateDoc(roomRef, {
             retakeEvent: {
                 id: crypto.randomUUID(),
-                initiatedBy: context?.role ?? "guest"
+                initiatedBy: role
             }
         });
 
@@ -145,6 +154,41 @@ export default function RoomContent({ roomId }: RoomContentProps) {
     }, []);
 
     React.useEffect(() => {
+        if (context?.role) {
+            sessionStorage.setItem(`photobooth-role-${roomId}`, context.role);
+        }
+    }, [roomId, context?.role]);
+
+    React.useEffect(() => {
+        if (!localStream || !start || !stop) return;
+
+        start(roomId, role, localStream);
+
+        return () => {
+            stop();
+            customToast.dismiss(TOAST_IDS.CONNECTION);
+        };
+    }, [roomId, role, localStream, start, stop]);
+
+    React.useEffect(() => {
+        const previous = previousPeerStatus.current;
+        previousPeerStatus.current = peerStatus;
+
+        if (peerStatus === "disconnected") {
+            customToast.warning("Your partner got disconnected. Waiting for them to reconnect", {
+                toastId: TOAST_IDS.CONNECTION,
+                autoClose: false
+            });
+        } else if (peerStatus === "connected" && previous === "disconnected") {
+            customToast.dismiss(TOAST_IDS.CONNECTION);
+            customToast.success("Your partner reconnected", {
+                toastId: TOAST_IDS.RECONNECT,
+                autoClose: 3000
+            });
+        }
+    }, [peerStatus]);
+
+    React.useEffect(() => {
         if (!canCapture){
             customToast.info("Preparing the photobooth", {
                 toastId:TOAST_IDS.WAITING,
@@ -170,10 +214,6 @@ export default function RoomContent({ roomId }: RoomContentProps) {
 
     React.useEffect(() => {
         const updateReadiness = async () => {
-            const role = context?.role ?? "guest";
-
-            if (!role) return;
-
             await updateDoc(roomRef, {
                 [`clockSync.${role}`]: isSynced
             });
@@ -182,7 +222,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
         updateReadiness().catch((error) => {
             console.error("CLOCK READINESS UPDATE ERROR", error);
         });
-    }, [roomId, context?.role, isSynced]);
+    }, [roomId, role, isSynced]);
 
     React.useEffect(() => {
         const unsubscribe = onSnapshot(
@@ -212,7 +252,7 @@ export default function RoomContent({ roomId }: RoomContentProps) {
 
     useCaptureSync({
         roomId,
-        role: context?.role ?? "guest",
+        role,
         getServerTime,
         capture: capturePhoto,
         onCountdownChange: setTime,

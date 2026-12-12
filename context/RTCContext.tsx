@@ -1,143 +1,309 @@
 "use client"
 import { db } from "@/lib/firebase";
-import { doc, getDoc, onSnapshot, updateDoc } from "firebase/firestore";
+import { addDoc, collection, doc, onSnapshot, updateDoc } from "firebase/firestore";
 import React, { createContext,useContext } from "react";
 
+export type Role = "host" | "guest" | null;
+
+export type PeerStatus = "waiting" | "connected" | "disconnected";
+
 interface RTCInterface {
-    rtcRef: React.RefObject<RTCPeerConnection|null>;
-    createConnection: (localStream:MediaStream) => void;
     remoteStream: MediaStream | null;
-    setRemoteStream: (mediaStream:MediaStream) => void;
+    peerStatus: PeerStatus;
     role: Role;
     setRole: (role: Role) => void;
-    handleOffer: (roomId:string) => void;
-    handleAnswer: (roomId:string) => void;
+    start: (roomId:string, role:"host"|"guest", localStream:MediaStream) => void;
+    stop: () => void;
 }
 
-type Role = "host" | "guest" | null;
+interface Negotiation {
+    pc: RTCPeerConnection;
+    sessionId: string;
+    pending: RTCIceCandidateInit[];
+    remoteReady: boolean;
+    remoteStream: MediaStream | null;
+    unsubs: (() => void)[];
+}
 
 export const RTCContext = createContext<RTCInterface|null>(null);
 
 export function RTCContextProvider({children}:{
     children: React.ReactNode
 }) {
-    const rtcRef = React.useRef<RTCPeerConnection|null>(null);
+    const negotiationRef = React.useRef<Negotiation|null>(null);
+    const roomUnsubRef = React.useRef<(() => void)|null>(null);
+    const hasConnectedRef = React.useRef(false);
+    const lastGuestJoinRef = React.useRef<string|null>(null);
+    const lastSessionRef = React.useRef<string|null>(null);
     const [remoteStream,setRemoteStream] = React.useState<MediaStream|null>(null);
+    const [peerStatus,setPeerStatus] = React.useState<PeerStatus>("waiting");
     const [role,setRole] = React.useState<Role>(null);
-    
-    // create connection should take media stream item from local webcam
-    const createConnection = (localStream:MediaStream) => {
-        const pc = new RTCPeerConnection({
-            iceServers: [
-                {
-                    urls: ["stun:stun.l.google.com:19302","stun:stun2.l.google.com:19302"]
-                }
-            ],
-            iceCandidatePoolSize: 10
-        });
 
-        // push tracks from local stream to peer connection
-        localStream.getTracks().forEach((track) => {
-            pc.addTrack(track,localStream);
-        });
+    const closeNegotiation = React.useCallback(() => {
+        const negotiation = negotiationRef.current;
+        if (!negotiation) return;
 
-        // pull tracks from remote stream, add to video connection
-        pc.ontrack = (event) => {
-            const stream = event.streams[0] ?? new MediaStream([event.track]);
-            setRemoteStream(stream);
-        };
+        negotiationRef.current = null;
+        negotiation.unsubs.forEach((unsub) => unsub());
+        negotiation.pc.onicecandidate = null;
+        negotiation.pc.ontrack = null;
+        negotiation.pc.onconnectionstatechange = null;
+        negotiation.pc.close();
+    }, []);
 
-        rtcRef.current = pc;
-        return pc;
-    }
-
-    const handleOffer = async(roomId:string) => {
-        if (!rtcRef.current) return;
-        
-        const pc = rtcRef.current;
-        const roomRef = doc(db,"rooms",roomId);
-
-        // ice candidate of host
-        pc.onicecandidate = async(event) => {
-            event.candidate && await updateDoc(roomRef, {
-                offerCandidates: event.candidate.toJSON()  
-            })
+    const stop = React.useCallback(() => {
+        if (roomUnsubRef.current) {
+            roomUnsubRef.current();
+            roomUnsubRef.current = null;
         }
-        
-        const offerDescription = await pc.createOffer();
-        await pc.setLocalDescription(offerDescription);
 
-        // firebase call
-        await updateDoc(roomRef, {
-            offer: {
-                sdp: offerDescription.sdp,
-                type: offerDescription.type
-            }
-        });
-        
-        // listens to GUEST answer only
-        onSnapshot(roomRef,(snapshot) => {
-            // listen to answer via snapshot event in firebase
-            const data = snapshot.data();
-            if (!pc.currentRemoteDescription && data?.answer){
-                const answerDescription = new RTCSessionDescription(data?.answer);
-                pc.setRemoteDescription(answerDescription);
-            } 
-        });
+        closeNegotiation();
+        hasConnectedRef.current = false;
+        lastGuestJoinRef.current = null;
+        lastSessionRef.current = null;
+        setPeerStatus("waiting");
+        setRemoteStream(null);
+    }, [closeNegotiation]);
 
-        // listens to GUEST ice candidate information 
-        onSnapshot(roomRef,(snapshot) => {
-            const data = snapshot.data();
-            if (data?.answer && data?.answerCandidates){
-                pc.addIceCandidate(new RTCIceCandidate(data?.answerCandidates));
-            }
-        });
+    const start = React.useCallback((roomId:string, role:"host"|"guest", localStream:MediaStream) => {
+        stop();
 
-        rtcRef.current = pc;
-        return pc;
-    }
-
-    const handleAnswer = async(roomId:string) => {
-        if (!rtcRef.current) return;
-        const pc = rtcRef.current;
         const roomRef = doc(db,"rooms",roomId);
-        const snapshot = await getDoc(roomRef);
-        const roomData = snapshot.data();
 
+        const beginNegotiation = () => {
+            closeNegotiation();
 
-        pc.onicecandidate = async(event) => {
-            event.candidate && await updateDoc(roomRef,{
-                answerCandidates: event.candidate.toJSON()
-            }); 
+            if (hasConnectedRef.current) {
+                setPeerStatus("disconnected");
+                setRemoteStream(null);
+            }
         };
 
-        // call the data from firebase to get the offer
-        const offerDescription = roomData?.offer;
-        await pc.setRemoteDescription(new RTCSessionDescription(offerDescription));
+        const addCandidate = (negotiation:Negotiation, candidate:RTCIceCandidateInit) => {
+            negotiation.pc.addIceCandidate(candidate).catch((error) => {
+                console.error("ADD ICE CANDIDATE ERROR", error);
+            });
+        };
 
-        const answerDescription = await pc.createAnswer();
-        await pc.setLocalDescription(answerDescription);
+        const applyRemoteDescription = async (negotiation:Negotiation, description:RTCSessionDescriptionInit) => {
+            await negotiation.pc.setRemoteDescription(description);
+            negotiation.remoteReady = true;
+            negotiation.pending.splice(0).forEach((candidate) => addCandidate(negotiation,candidate));
+        };
 
-        await updateDoc(roomRef, {
-            answer: {
-                sdp: answerDescription.sdp,
-                type: answerDescription.type
-            }
-        });
+        const listenCandidates = (negotiation:Negotiation, remoteCollection:string) => {
+            const unsubscribe = onSnapshot(
+                collection(roomRef,remoteCollection),
+                (snapshot) => {
+                    snapshot.docChanges().forEach((change) => {
+                        if (change.type !== "added") return;
 
-        onSnapshot(roomRef,async(snapshot) => {
-            const data = snapshot.data();
-            if (data?.offer && data?.offerCandidates) {
-                pc.addIceCandidate(new RTCIceCandidate(data?.offerCandidates));
-            }
-        });
-    }
+                        const data = change.doc.data();
+                        if (data.sessionId !== negotiation.sessionId) return;
+
+                        const candidate: RTCIceCandidateInit = {
+                            candidate: data.candidate,
+                            sdpMid: data.sdpMid,
+                            sdpMLineIndex: data.sdpMLineIndex,
+                            usernameFragment: data.usernameFragment
+                        };
+
+                        if (negotiation.remoteReady) {
+                            addCandidate(negotiation,candidate);
+                        } else {
+                            negotiation.pending.push(candidate);
+                        }
+                    });
+                },
+                (error) => {
+                    console.error("ICE CANDIDATES SNAPSHOT ERROR", error);
+                }
+            );
+
+            negotiation.unsubs.push(unsubscribe);
+        };
+
+        const createNegotiation = (sessionId:string, localCollection:string) => {
+            const pc = new RTCPeerConnection({
+                iceServers: [
+                    {
+                        urls: ["stun:stun.l.google.com:19302","stun:stun2.l.google.com:19302"]
+                    }
+                ],
+                iceCandidatePoolSize: 10
+            });
+
+            localStream.getTracks().forEach((track) => {
+                pc.addTrack(track,localStream);
+            });
+
+            const negotiation: Negotiation = {
+                pc,
+                sessionId,
+                pending: [],
+                remoteReady: false,
+                remoteStream: null,
+                unsubs: []
+            };
+
+            pc.onicecandidate = (event) => {
+                if (!event.candidate) return;
+
+                addDoc(collection(roomRef,localCollection), {
+                    ...event.candidate.toJSON(),
+                    sessionId
+                }).catch((error) => {
+                    console.error("ICE CANDIDATE WRITE ERROR", error);
+                });
+            };
+
+            pc.ontrack = (event) => {
+                const stream = event.streams[0] ?? new MediaStream([event.track]);
+                negotiation.remoteStream = stream;
+                setRemoteStream(stream);
+            };
+
+            pc.onconnectionstatechange = () => {
+                if (negotiationRef.current !== negotiation) return;
+
+                const state = pc.connectionState;
+
+                if (state === "connected") {
+                    hasConnectedRef.current = true;
+                    setRemoteStream(negotiation.remoteStream);
+                    setPeerStatus("connected");
+                } else if (state === "disconnected" || state === "failed") {
+                    if (hasConnectedRef.current) {
+                        setPeerStatus("disconnected");
+                        setRemoteStream(null);
+                    }
+
+                    if (state === "failed" && role === "host" && lastGuestJoinRef.current) {
+                        negotiateHost(lastGuestJoinRef.current).catch((error) => {
+                            console.error("RENEGOTIATION ERROR", error);
+                        });
+                    }
+                }
+            };
+
+            negotiationRef.current = negotiation;
+            return negotiation;
+        };
+
+        const negotiateHost = async (guestJoin:string) => {
+            beginNegotiation();
+            lastGuestJoinRef.current = guestJoin;
+
+            const sessionId = crypto.randomUUID();
+            const negotiation = createNegotiation(sessionId,"offerCandidates");
+            let answered = false;
+
+            listenCandidates(negotiation,"answerCandidates");
+
+            negotiation.unsubs.push(onSnapshot(
+                roomRef,
+                (snapshot) => {
+                    const answer = snapshot.data()?.answer;
+                    if (answered || answer?.sessionId !== sessionId) return;
+
+                    answered = true;
+                    applyRemoteDescription(negotiation,{
+                        type: answer.type,
+                        sdp: answer.sdp
+                    }).catch((error) => {
+                        console.error("SET ANSWER ERROR", error);
+                    });
+                },
+                (error) => {
+                    console.error("ANSWER SNAPSHOT ERROR", error);
+                }
+            ));
+
+            const offerDescription = await negotiation.pc.createOffer();
+            await negotiation.pc.setLocalDescription(offerDescription);
+
+            if (negotiationRef.current !== negotiation) return;
+
+            await updateDoc(roomRef, {
+                offer: {
+                    sdp: offerDescription.sdp,
+                    type: offerDescription.type,
+                    sessionId,
+                    guestJoin
+                }
+            });
+        };
+
+        const answerOffer = async (offer:{sdp:string, type:RTCSdpType, sessionId:string}) => {
+            beginNegotiation();
+            lastSessionRef.current = offer.sessionId;
+
+            const negotiation = createNegotiation(offer.sessionId,"answerCandidates");
+
+            listenCandidates(negotiation,"offerCandidates");
+
+            await applyRemoteDescription(negotiation,{
+                type: offer.type,
+                sdp: offer.sdp
+            });
+
+            const answerDescription = await negotiation.pc.createAnswer();
+            await negotiation.pc.setLocalDescription(answerDescription);
+
+            if (negotiationRef.current !== negotiation) return;
+
+            await updateDoc(roomRef, {
+                answer: {
+                    sdp: answerDescription.sdp,
+                    type: answerDescription.type,
+                    sessionId: offer.sessionId
+                }
+            });
+        };
+
+        if (role === "host") {
+            roomUnsubRef.current = onSnapshot(
+                roomRef,
+                (snapshot) => {
+                    const guestJoin = snapshot.data()?.guestJoin;
+                    if (!guestJoin || guestJoin === lastGuestJoinRef.current) return;
+
+                    negotiateHost(guestJoin).catch((error) => {
+                        console.error("HOST NEGOTIATION ERROR", error);
+                    });
+                },
+                (error) => {
+                    console.error("HOST SIGNALING SNAPSHOT ERROR", error);
+                }
+            );
+        } else {
+            const guestJoin = crypto.randomUUID();
+
+            roomUnsubRef.current = onSnapshot(
+                roomRef,
+                (snapshot) => {
+                    const offer = snapshot.data()?.offer;
+                    if (!offer || offer.guestJoin !== guestJoin || offer.sessionId === lastSessionRef.current) return;
+
+                    answerOffer(offer).catch((error) => {
+                        console.error("GUEST NEGOTIATION ERROR", error);
+                    });
+                },
+                (error) => {
+                    console.error("GUEST SIGNALING SNAPSHOT ERROR", error);
+                }
+            );
+
+            updateDoc(roomRef, { guestJoin }).catch((error) => {
+                console.error("GUEST JOIN WRITE ERROR", error);
+            });
+        }
+    }, [stop, closeNegotiation]);
 
     return (
-        <RTCContext.Provider value={{rtcRef, createConnection,
-                                    remoteStream,setRemoteStream,
+        <RTCContext.Provider value={{remoteStream,peerStatus,
                                     role,setRole,
-                                    handleOffer,handleAnswer}}>
+                                    start,stop}}>
             {children}
         </RTCContext.Provider>
     )
