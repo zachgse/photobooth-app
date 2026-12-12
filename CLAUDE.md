@@ -68,5 +68,6 @@ Commit or push only when the user asks.
 | `npx tsc --noEmit` | Type check |
 | `npm run build` | Production build |
 | `npm test` | Unit tests, single run |
+| `firebase deploy --only database,firestore:rules` | Deploys the security rules. Needs the Firebase CLI, see `docs/DATA_MODEL.md` |
 
 Tests use Vitest with jsdom and React Testing Library. `npm test` exits with an error while no test files exist. See the `photobooth-testing` skill.

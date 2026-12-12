@@ -58,7 +58,13 @@ Used for `.info/connected` and `.info/serverTimeOffset`, and for the room seats.
 
 ## Security rules
 
-The rules are in `database.rules.json` (Realtime Database) and `firestore.rules` (Firestore) at the repository root. They take effect only once pasted into the Rules tab of each database in the Firebase console and published. Every tab signs in with Firebase Anonymous Auth, which must be enabled in the console under Authentication, Sign-in method, with sign-up allowed under Authentication, Settings, User actions. After a rules change, update both the file and the console.
+The rules are in `database.rules.json` (Realtime Database) and `firestore.rules` (Firestore) at the repository root. `firebase.json` points the Firebase CLI at both files. They take effect only once deployed:
+
+1. Install the CLI once with `npm install -g firebase-tools`, then run `firebase login`.
+2. Run `firebase use --add` once and pick the project. This writes `.firebaserc`.
+3. Run `firebase deploy --only database,firestore:rules`.
+
+Edit the files, not the console, because a deploy overwrites rules changed in the console. Every tab signs in with Firebase Anonymous Auth, which must be enabled in the console under Authentication, Sign-in method, with sign-up allowed under Authentication, Settings, User actions.
 
 - Realtime Database: only `rooms/$roomId/host` and `rooms/$roomId/guest` are open. Anyone can read them. A signed-in tab can take an empty seat for its own `uid`, and only that `uid` can rewrite or release it, which keeps `onDisconnect` working. A seat must hold `clientId` (a string of at most 64 characters) and `uid`. Every other path is denied. `.info` reads are always allowed.
 - Firestore: anyone can read a room by ID, but listing and deleting rooms are denied. A new room needs an ID of 1 to 6 uppercase letters or digits and may hold only `createdAt`. Updates are open, because both participants write signaling and capture fields. The candidate subcollections allow read, create and delete for the cleanup before each negotiation. Firestore does not require sign-in, because the home page checks a room before the tab signs in.

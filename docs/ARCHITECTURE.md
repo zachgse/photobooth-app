@@ -19,7 +19,8 @@
 | `helper/useRoomSeat.ts` | Signs in anonymously, claims whichever of the two seats is free in the Realtime Database, returns that seat as the role, and sends a visitor who finds both taken to `/?error=room-full` |
 | `helper/utils.ts` | `generateRoomId` and `captureScreenshot` |
 | `lib/firebase.ts` | Firebase setup. Exports `db` (Firestore, forced long polling), `rtdb` (Realtime Database) and `auth` (Firebase Auth, for anonymous sign-in before claiming a seat) |
-| `database.rules.json`, `firestore.rules` | Security rules for the Realtime Database and Firestore. Applied by pasting them into the Firebase console. See `docs/DATA_MODEL.md` |
+| `database.rules.json`, `firestore.rules` | Security rules for the Realtime Database and Firestore. See `docs/DATA_MODEL.md` |
+| `firebase.json` | Firebase CLI config. Points `firebase deploy` at the two rules files |
 
 `notes.txt`, `notes02.txt`, `notes03-ui adjustments.txt` and `pagebackup.txt` are old planning notes. Nothing imports them.
 

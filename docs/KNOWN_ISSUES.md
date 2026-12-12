@@ -9,7 +9,7 @@ Found by reading the code on 2026-12-12. None were reproduced in a live two-pers
 
 ## Setup
 
-- **Firebase rules are deployed by hand.** `database.rules.json` and `firestore.rules` hold the rules, but there is no `firebase.json` or deploy script. Changing a file does nothing until it is pasted into the Firebase console, so the files and the console can drift apart. See `docs/DATA_MODEL.md`.
+- **Firebase rules deploy separately.** Changing `database.rules.json` or `firestore.rules` does nothing until someone runs the deploy command in `docs/DATA_MODEL.md`. Rules edited in the console are overwritten by the next deploy. Anonymous sign-in is a console setting that no file in the repo controls.
 
 ## Lint baseline
 
