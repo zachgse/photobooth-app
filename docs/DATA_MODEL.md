@@ -38,6 +38,14 @@ Per tab, keyed by room.
 | `photobooth-client-{roomId}` | UUID that identifies this tab for the guest seat |
 | `photobooth-photos-{roomId}` | JSON array of `CapturedPair`, restored after a reload |
 
+## localStorage
+
+Per browser, keyed by room. Never removed.
+
+| Key | Value |
+| --- | --- |
+| `photobooth-host-{roomId}` | `"true"` in the browser that created the room. Lets the host get its role back in a new tab |
+
 ## Realtime Database
 
 Used for `.info/connected` and `.info/serverTimeOffset`, and for the guest seat.

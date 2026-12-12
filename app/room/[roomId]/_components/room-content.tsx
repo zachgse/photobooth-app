@@ -64,7 +64,9 @@ export default function RoomContent({ roomId }: RoomContentProps) {
         if (typeof window === "undefined") return null;
 
         const stored = sessionStorage.getItem(`photobooth-role-${roomId}`);
-        return stored === "host" || stored === "guest" ? stored : null;
+        if (stored === "host" || stored === "guest") return stored;
+
+        return localStorage.getItem(`photobooth-host-${roomId}`) === "true" ? "host" : null;
     });
     const previousPeerStatus = React.useRef<PeerStatus>("waiting");
     const failedCaptureIds = React.useRef<Set<string>>(new Set());

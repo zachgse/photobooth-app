@@ -4,6 +4,7 @@ import React from "react";
 
 const h = vi.hoisted(() => ({
     ctx: null as unknown,
+    seat: vi.fn(() => true),
     toast: {
         success: vi.fn(),
         warning: vi.fn(),
@@ -45,7 +46,7 @@ vi.mock("@/helper/useServerClock", () => ({
     useServerClock: () => ({ isSynced: true, getServerTime: () => 0 }),
 }));
 vi.mock("@/helper/useCaptureSync", () => ({ useCaptureSync: () => {} }));
-vi.mock("@/helper/useGuestSeat", () => ({ useGuestSeat: () => true }));
+vi.mock("@/helper/useGuestSeat", () => ({ useGuestSeat: h.seat }));
 vi.mock("@/helper/utils", () => ({ captureScreenshot: () => null }));
 vi.mock("../../../../components/timer", () => ({ Timer: () => null }));
 vi.mock("../../../../components/photobooth-strip", () => ({ generatePhotoboothStrip: vi.fn() }));
@@ -70,12 +71,28 @@ const makeCtx = (over: Partial<Ctx> = {}): Ctx => ({
     ...over,
 });
 
+const memoryStorage = () => {
+    const m = new Map<string, string>();
+    return {
+        getItem: (k: string) => m.get(k) ?? null,
+        setItem: (k: string, v: string) => void m.set(k, String(v)),
+        removeItem: (k: string) => void m.delete(k),
+        clear: () => m.clear(),
+    };
+};
+
 beforeEach(() => {
+    vi.stubGlobal("localStorage", memoryStorage());
     sessionStorage.clear();
+    localStorage.clear();
+    h.seat.mockClear();
     Object.values(h.toast).forEach((f) => f.mockClear());
 });
 
-afterEach(cleanup);
+afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+});
 
 test("saves the role to sessionStorage when set", () => {
     h.ctx = makeCtx({ role: "host" });
@@ -89,6 +106,43 @@ test("restores the stored role when context role is null and starts the connecti
     h.ctx = ctx;
     render(<RoomContent roomId="abc" />);
     expect(ctx.start).toHaveBeenCalledWith("abc", "host", expect.anything());
+});
+
+test("host marker in localStorage makes the user host when no session role exists", () => {
+    localStorage.setItem("photobooth-host-abc", "true");
+    const ctx = makeCtx();
+    h.ctx = ctx;
+    render(<RoomContent roomId="abc" />);
+    expect(h.seat).toHaveBeenCalledWith("abc", false);
+    expect(h.seat).not.toHaveBeenCalledWith("abc", true);
+    expect(ctx.start).toHaveBeenCalledWith("abc", "host", expect.anything());
+});
+
+test("no stored role and no host marker makes the user guest", () => {
+    const ctx = makeCtx();
+    h.ctx = ctx;
+    render(<RoomContent roomId="abc" />);
+    expect(h.seat).toHaveBeenCalledWith("abc", true);
+    expect(ctx.start).toHaveBeenCalledWith("abc", "guest", expect.anything());
+});
+
+test("session role guest wins over the host marker", () => {
+    localStorage.setItem("photobooth-host-abc", "true");
+    sessionStorage.setItem("photobooth-role-abc", "guest");
+    const ctx = makeCtx();
+    h.ctx = ctx;
+    render(<RoomContent roomId="abc" />);
+    expect(h.seat).toHaveBeenCalledWith("abc", true);
+    expect(ctx.start).toHaveBeenCalledWith("abc", "guest", expect.anything());
+});
+
+test("context role guest wins over the host marker", () => {
+    localStorage.setItem("photobooth-host-abc", "true");
+    const ctx = makeCtx({ role: "guest" });
+    h.ctx = ctx;
+    render(<RoomContent roomId="abc" />);
+    expect(h.seat).toHaveBeenCalledWith("abc", true);
+    expect(ctx.start).toHaveBeenCalledWith("abc", "guest", expect.anything());
 });
 
 test("stop is called on unmount", () => {

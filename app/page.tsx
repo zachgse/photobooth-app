@@ -41,6 +41,7 @@ export default function Index() {
             if (!roomId) throw new Error("ROOM ID COLLISION");
 
             context?.setRole("host");
+            localStorage.setItem(`photobooth-host-${roomId}`, "true");
 
             router.push(`/room/${roomId}`);
 
